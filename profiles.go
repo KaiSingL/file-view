@@ -61,7 +61,7 @@ func (a *app) profilesScreen() {
 					iconBtn(icCopy, "Duplicate", func() { a.duplicateProfileAt(at()) })
 					iconBtn(icTrash, "Delete", func() { a.deleteProfileAt(at()) })
 				})
-			}).Label("Profiles").Style(s.Grow(1))
+			}).RowStyle(s.Margin(0, 0, 10, 0)).Label("Profiles").Style(s.Grow(1))
 		})
 	})
 }
