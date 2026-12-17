@@ -14,6 +14,7 @@ File View is a portable file organizer built with [MyGo](https://mygo.run) (Go, 
 - **Apply Profile…**: preview the result (sections / grouped / ungrouped counts) and write `file_groups.yaml` — for this folder or for it and its subfolders.
 - Manage profiles in-app: create, edit (reorder rules, add, delete), duplicate, delete. Profiles are seeded from the legacy RTPCS and VRMS scripts on first run.
 - Follows the system light/dark theme automatically.
+- Icons from [Kubai Icons](https://icons.kubai.design) (MIT), line style, embedded as SVG and drawn by MyGo — they follow the text color and theme automatically.
 
 ## Where data lives (portable)
 
@@ -33,9 +34,11 @@ go test ./...         # model + profile engine tests
 ## Layout
 
 ```
-main.go                     window, title bar, screen router
+main.go                     window, custom title bar, screen router
 screens.go                  home / folder screens, watcher, yaml save
 profiles.go                 profiles screen, editor dialog, apply dialog
+icons.go                    embedded Kubai SVG icons
+assets/kubai/               icon SVGs (Kubai Icons, MIT)
 internal/model/             file_groups.yaml read/write (format-compatible)
 internal/profile/           rules, matcher, store, apply engine
 resources/icon.png          app icon

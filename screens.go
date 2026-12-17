@@ -43,12 +43,13 @@ func (a *app) homeScreen() {
 				}
 			}).
 			Children(func() {
+				ui.Icon(icFolder).Style(s.Width(48), s.Height(48), s.TextColor(s.Palette.TextMuted))
 				ui.Text("Drop a folder here").Style(s.FontSize(22), s.FontWeight(s.Bold))
 				ui.Text("or").Style(muted)
-				ui.PrimaryButton("Select Folder…").OnClick(func() { a.pickFolder() })
-				ui.Show(func() bool { return len(a.store.Profiles) > 0 }, func() {
-					ui.Button("Manage Profiles…").OnClick(func() { a.screen.Set("profiles") })
-				}, nil)
+				ui.PrimaryButton("").Label("Select Folder").OnClick(func() { a.pickFolder() }).Children(func() {
+					ui.Icon(icFolderOpen)
+					ui.Text("Select Folder…").Style(s.NoWrap(true))
+				})
 			})
 		// Recent folders
 		ui.Show(func() bool { return len(a.store.Recents) > 0 }, func() {
@@ -69,8 +70,8 @@ func (a *app) pickFolder() {
 	parent := mygo.CurrentWindow()
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Parent:   parent,
-			Title:    "Select Folder",
+			Parent:    parent,
+			Title:     "Select Folder",
 			Directory: true,
 		})
 		if err != nil || len(paths) == 0 || paths[0] == "" {
@@ -170,11 +171,12 @@ var (
 
 func (a *app) folderScreen() {
 	ui.Column().Style(s.Grow(1), s.Padding(16, 20)).Children(func() {
-		// Toolbar row: add section + apply profile + open profiles
+		// Toolbar row: add section; profiles live in the title-bar button.
 		ui.Row().Style(s.Gap(8), s.Margin(0, 0, 12, 0)).Children(func() {
-			ui.PrimaryButton("Add Section").Tooltip("Add a section header (Ctrl+K)").OnClick(func() { a.addHeader() })
-			ui.Button("Apply Profile…").OnClick(func() { a.openApplyDialog() })
-			ui.Button("Profiles…").OnClick(func() { a.screen.Set("profiles") })
+			ui.PrimaryButton("").Label("Add Section").Tooltip("Add a section header (Ctrl+K)").OnClick(func() { a.addHeader() }).Children(func() {
+				ui.Icon(icPlus)
+				ui.Text("Add Section").Style(s.NoWrap(true))
+			})
 		})
 		// The list, or the empty state.
 		ui.Show(func() bool { return len(a.entries.Get()) == 0 }, func() {
@@ -223,7 +225,7 @@ func (a *app) headerRowView(e model.Entry) {
 	title := ui.NewSignal(e.Header)
 	ui.Row().Style(headerRow).Children(func() {
 		ui.EditableText(title).Style(s.FontSize(16), s.FontWeight(s.Bold))
-		ui.Button("×").Tooltip("Delete section (files move to the previous section)").Style(toolbarBtn).OnClick(func() {
+		iconBtn(icTrash, "Delete section (files move to the previous section)", func() {
 			a.deleteHeader(e)
 		})
 	})

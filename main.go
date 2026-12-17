@@ -23,13 +23,15 @@ func main() {
 			{Role: mygo.RoleWindowMenu},
 		}))
 		mygo.NewWindow(mygo.WindowOptions{
-			Title:    "File View",
-			Width:    720,
-			Height:   560,
-			MinWidth: 600,
-			MinHeight: 400,
-			StateKey: "main",
-			Content:  ui.View(app.view),
+			Title:          "File View",
+			Width:          720,
+			Height:         560,
+			MinWidth:       600,
+			MinHeight:      400,
+			StateKey:       "main",
+			TitleBarStyle:  mygo.TitleBarHidden,
+			TitleBarHeight: 40,
+			Content:        ui.View(app.view),
 		})
 	})
 	if err := mygo.App.Run(); err != nil {
@@ -62,19 +64,19 @@ func newApp() *app {
 		log.Printf("profiles: %v", err)
 	}
 	return &app{
-		store:   store,
-		entries: ui.NewSignalFunc([]model.Entry{}, entriesEqual),
-		screen:  ui.NewSignal("home"),
-		editing: ui.NewSignal[*profile.Profile](nil),
+		store:    store,
+		entries:  ui.NewSignalFunc([]model.Entry{}, entriesEqual),
+		screen:   ui.NewSignal("home"),
+		editing:  ui.NewSignal[*profile.Profile](nil),
 		applying: ui.NewSignal[*applyState](nil),
 		applyMsg: ui.NewSignal(""),
 	}
 }
 
 var (
-	page      = s.Of(s.Direction(s.Vertical), s.Width(s.Fill), s.Height(s.Fill))
+	page       = s.Of(s.Direction(s.Vertical), s.Width(s.Fill), s.Height(s.Fill))
 	titleStyle = s.Of(s.FontSize(20), s.FontWeight(s.Bold))
-	muted     = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	muted      = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 	toolbarBtn = s.Of(s.MinWidth(30), s.NoShrink(true))
 )
 
@@ -91,7 +93,9 @@ func (a *app) view() {
 			return s.Of(s.Height(maxF(b.Height, 40)), s.Padding(0, b.Right+12, 0, b.Left+12), s.Align(s.Center), s.Gap(8))
 		})).Children(func() {
 			ui.Show(func() bool { return a.screen.Get() != "home" }, func() {
-				ui.Button("Back").Tooltip("Back to folder picker (Ctrl+Backspace)").Style(toolbarBtn).OnClick(func() { a.goHome() })
+				ui.Button("").Label("Back").Tooltip("Back to folder picker (Ctrl+Backspace)").Style(toolbarBtn).OnClick(func() { a.goHome() }).Children(func() {
+					ui.Icon(icBack)
+				})
 			}, nil)
 			ui.Text(func() string {
 				switch a.screen.Get() {
@@ -106,6 +110,17 @@ func (a *app) view() {
 					return "File View"
 				}
 			}).Style(titleStyle)
+			// Pushes the profiles button to the right end of the bar.
+			ui.Box().Style(s.Grow(1))
+			ui.Button("").Label("Manage Profiles").Tooltip("Manage Profiles").Style(toolbarBtn).OnClick(func() {
+				if a.screen.Get() == "profiles" {
+					a.doneProfiles()
+					return
+				}
+				a.screen.Set("profiles")
+			}).Children(func() {
+				ui.Icon(icSliders)
+			})
 		})
 		// Body switches between screens.
 		ui.Show(func() bool { return a.screen.Get() == "home" }, func() { a.homeScreen() }, nil)

@@ -2,13 +2,14 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 	"fileview/internal/model"
 	"fileview/internal/profile"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 // ---------- Profiles screen ----------
@@ -21,8 +22,14 @@ var (
 func (a *app) profilesScreen() {
 	ui.Column().Style(s.Grow(1), s.Padding(16, 20)).Children(func() {
 		ui.Row().Style(s.Gap(8), s.Margin(0, 0, 12, 0)).Children(func() {
-			ui.PrimaryButton("New Profile").OnClick(func() { a.editProfile(nil) })
-			ui.Button("Done").OnClick(func() { a.doneProfiles() })
+			ui.PrimaryButton("").Label("New Profile").OnClick(func() { a.editProfile(nil) }).Children(func() {
+				ui.Icon(icPlus)
+				ui.Text("New Profile").Style(s.NoWrap(true))
+			})
+			// Context: which folder Apply targets.
+			ui.Show(func() bool { return a.folder != "" }, func() {
+				ui.Text(func() string { return "Applying to: " + filepath.Base(a.folder) }).Style(muted)
+			}, nil)
 		})
 		ui.Show(func() bool { return len(a.store.Profiles) == 0 }, func() {
 			ui.Text("No profiles yet. Create one to generate section titles from file-name rules.").Style(muted)
@@ -35,25 +42,74 @@ func (a *app) profilesScreen() {
 				return out
 			}, func(p *profile.Profile) string {
 				return p.Name
-			}, func(p *profile.Profile, _ ui.ListRow) {
+			}, func(p *profile.Profile, r ui.ListRow) {
+				idx := r.Index()
 				ui.Row().Style(profileCard).Children(func() {
 					ui.Column().Style(s.Grow(1)).Children(func() {
 						ui.Text(p.Name).Style(s.FontWeight(s.Bold))
 						ui.Text(strconv.Itoa(len(p.Rules)) + " rules").Style(muted)
 					})
-					ui.Button("Duplicate").OnClick(func() { a.duplicateProfile(*p) })
-					ui.Button("Delete").OnClick(func() { a.deleteProfile(p) })
-					ui.Button("Edit").OnClick(func() { a.editProfile(p) })
+					// Apply to the open folder, when one is open.
+					ui.Show(func() bool { return a.folder != "" }, func() {
+						iconBtn(icSparkles, "Apply to "+filepath.Base(a.folder), func() {
+							a.applyProfileAt(idx)
+						})
+					}, nil)
+					iconBtn(icPencil, "Edit", func() { a.editProfile(p) })
+					iconBtn(icCopy, "Duplicate", func() { a.duplicateProfileAt(idx) })
+					iconBtn(icTrash, "Delete", func() { a.deleteProfileAt(idx) })
 				})
 			}).Label("Profiles").Style(s.Grow(1))
 		})
 	})
 }
 
-// deleteProfile removes the profile from the store.
-func (a *app) deleteProfile(p *profile.Profile) {
-	a.store.Profiles = slices.DeleteFunc(a.store.Profiles, func(x profile.Profile) bool { return x.Name == p.Name })
+// iconBtn is a small icon-only button with a label for accessibility.
+func iconBtn(ic *ui.SVG, label string, run func()) ui.Element {
+	return ui.Button("").Label(label).Tooltip(label).Style(toolbarBtn).OnClick(run).Children(func() {
+		ui.Icon(ic)
+	})
+}
+
+// deleteProfileAt removes the profile at index i from the store.
+func (a *app) deleteProfileAt(i int) {
+	if i < 0 || i >= len(a.store.Profiles) {
+		return
+	}
+	a.store.Profiles = slices.Delete(a.store.Profiles, i, i+1)
 	a.saveStore()
+}
+
+// duplicateProfileAt inserts a copy of the profile at index i after it.
+func (a *app) duplicateProfileAt(i int) {
+	if i < 0 || i >= len(a.store.Profiles) {
+		return
+	}
+	dup := a.store.Profiles[i]
+	dup.Name = a.uniqueName(dup.Name)
+	dup.Rules = slices.Clone(dup.Rules)
+	a.store.Profiles = slices.Insert(a.store.Profiles, i+1, dup)
+	a.saveStore()
+}
+
+// uniqueName returns name made unique by suffixing " copy", " copy 2", ...
+func (a *app) uniqueName(name string) string {
+	taken := map[string]bool{}
+	for _, p := range a.store.Profiles {
+		taken[p.Name] = true
+	}
+	if !taken[name] {
+		return name
+	}
+	for n := 1; ; n++ {
+		candidate := name + " copy"
+		if n > 1 {
+			candidate = name + " copy " + strconv.Itoa(n)
+		}
+		if !taken[candidate] {
+			return candidate
+		}
+	}
 }
 
 // doneProfiles returns to the previous screen (folder if open, else home).
@@ -105,27 +161,40 @@ func (a *app) profileEditor() {
 				ui.TextInput(pat).Placeholder("Pattern, e.g. *_agenda_*.docx").Style(s.Width(260)).Label("Pattern")
 				ui.Text("→").Style(muted)
 				ui.TextInput(hdr).Placeholder("Section title").Style(s.Grow(1)).Label("Section title")
-				ui.Button("×").Style(toolbarBtn).OnClick(func() {
+				iconBtn(icX, "Delete rule", func() {
 					rules.Update(func(rs []profile.Rule) []profile.Rule {
-						return slices.DeleteFunc(slices.Clone(rs), func(x profile.Rule) bool { return x == r })
+						i := slices.Index(rs, r)
+						if i < 0 {
+							return rs
+						}
+						return slices.Delete(slices.Clone(rs), i, i+1)
 					})
 				})
 			})
 		}).RowStyle(s.Direction(s.Horizontal)).Reorder(func(rows []int, to int) {
 			rules.Set(ui.MoveItems(rules.Peek(), rows, to))
 		}).Label("Rules").Style(s.Height(260), s.Grow(1))
-		ui.Button("Add Rule").OnClick(func() {
+		ui.Button("").Label("Add Rule").OnClick(func() {
 			rules.Update(func(rs []profile.Rule) []profile.Rule {
 				return append(slices.Clone(rs), profile.Rule{})
 			})
+		}).Children(func() {
+			ui.Icon(icPlus)
+			ui.Text("Add Rule").Style(s.NoWrap(true))
 		})
 		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Margin(0, 12, 0, 0)).Children(func() {
-			ui.Button("Cancel").OnClick(func() { a.editing.Set(nil) })
-			ui.PrimaryButton("Save").OnClick(func() {
+			ui.Button("").Label("Cancel").OnClick(func() { a.editing.Set(nil) }).Children(func() {
+				ui.Icon(icX)
+				ui.Text("Cancel").Style(s.NoWrap(true))
+			})
+			ui.PrimaryButton("").Label("Save").OnClick(func() {
 				p.Name = name.Peek()
 				p.Rules = rules.Peek()
 				a.commitProfile(p)
 				a.editing.Set(nil)
+			}).Children(func() {
+				ui.Icon(icSparkles)
+				ui.Text("Save").Style(s.NoWrap(true))
 			})
 		})
 	})
@@ -151,6 +220,15 @@ func (a *app) openApplyDialog() {
 	}
 	a.applyMsg.Set("")
 	a.applying.Set(&applyState{profileName: a.store.Profiles[0].Name})
+}
+
+// applyProfileAt opens the apply dialog with the profile at index i chosen.
+func (a *app) applyProfileAt(i int) {
+	if i < 0 || i >= len(a.store.Profiles) || a.folder == "" {
+		return
+	}
+	a.applyMsg.Set("")
+	a.applying.Set(&applyState{profileName: a.store.Profiles[i].Name})
 }
 
 // applyState is the apply dialog's state.
@@ -180,15 +258,24 @@ func (a *app) applyDialog() {
 			ui.Text(a.applyMsg).Style(muted)
 		}, nil)
 		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Margin(0, 12, 0, 0)).Children(func() {
-			ui.Button("Preview").OnClick(func() {
+			ui.Button("").Label("Preview").OnClick(func() {
 				st.profileName = chosen.Get()
 				a.previewApply(st)
+			}).Children(func() {
+				ui.Icon(icList)
+				ui.Text("Preview").Style(s.NoWrap(true))
 			})
-			ui.Button("Cancel").OnClick(func() { a.applying.Set(nil) })
-			ui.PrimaryButton("Apply").OnClick(func() {
+			ui.Button("").Label("Cancel").OnClick(func() { a.applying.Set(nil) }).Children(func() {
+				ui.Icon(icX)
+				ui.Text("Cancel").Style(s.NoWrap(true))
+			})
+			ui.PrimaryButton("").Label("Apply").OnClick(func() {
 				st.profileName = chosen.Get()
 				st.recursive = scope.Get()
 				a.doApply(st)
+			}).Children(func() {
+				ui.Icon(icSparkles)
+				ui.Text("Apply").Style(s.NoWrap(true))
 			})
 		})
 	})

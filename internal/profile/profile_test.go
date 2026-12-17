@@ -7,7 +7,7 @@ import (
 )
 
 func TestMatch(t *testing.T) {
-	cases := []struct{
+	cases := []struct {
 		pattern, name string
 		want          bool
 	}{
