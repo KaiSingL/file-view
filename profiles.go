@@ -15,7 +15,7 @@ import (
 // ---------- Profiles screen ----------
 
 var (
-	profileRow = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Padding(12, 16), s.Hover(s.Background(s.Palette.SurfaceHover)))
+	profileRow = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Padding(12, 16))
 	// listCard wraps the whole profile list in one bordered surface.
 	listCard = s.Of(s.Radius(8), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Background(s.Palette.Surface), s.Width(s.Fill))
 	ruleRow  = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Padding(6, 8), s.Radius(6))
@@ -64,7 +64,7 @@ func (a *app) profilesScreen() {
 						iconBtnPlain(icCopy, "Duplicate", func() { a.duplicateProfileAt(at()) })
 						iconBtnPlain(icTrash, "Delete", func() { a.deleteProfileAt(at()) })
 					})
-				}).Label("Profiles")
+				}).RowStyle(s.Hover(s.Background(s.Palette.SurfaceHover))).Label("Profiles")
 			})
 		})
 	})
