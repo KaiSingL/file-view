@@ -209,7 +209,7 @@ func (a *app) entriesList() {
 		return "f:" + e.File
 	}, func(e model.Entry, r ui.ListRow) {
 		if e.IsHeader {
-			a.headerRowView(e)
+			a.headerRowView(e, r)
 		} else {
 			a.fileRowView(e)
 		}
@@ -237,13 +237,24 @@ var deletePill = s.Of(
 )
 
 // headerRowView renders a section header with inline rename and a pill
-// delete button at the right.
-func (a *app) headerRowView(e model.Entry) {
+// delete button that shows on hover at the row's right edge.
+func (a *app) headerRowView(e model.Entry, r ui.ListRow) {
 	title := ui.NewSignal(e.Header)
-	ui.Row().Style(headerRow).Children(func() {
+	hover := ui.NewSignal(false)
+	// Handlers run untracked: read the row's index at action time.
+	at := func() int { return ui.Untrack(r.Index) }
+	ui.Row().Style(headerRow).OnHover(hover.Set).Children(func() {
 		ui.EditableText(title).Style(s.FontSize(16), s.FontWeight(s.Bold), s.Grow(1))
-		ui.Button("").Label("Delete section (files move to the previous section)").Tooltip("Delete section").Style(deletePill).OnClick(func() {
-			a.deleteHeader(e)
+		// The cross shows only while hovered; it keeps its place so the
+		// row never shifts.
+		vis := s.Dynamic(func() s.Attr {
+			if hover.Get() {
+				return s.Attr{}
+			}
+			return s.Opacity(0)
+		})
+		ui.Button("").Label("Delete section (files move to the previous section)").Tooltip("Delete section").Style(s.Of(deletePill, vis)).OnClick(func() {
+			a.deleteHeaderAt(at())
 		}).Children(func() {
 			ui.Icon(icX)
 		})
@@ -252,7 +263,7 @@ func (a *app) headerRowView(e model.Entry) {
 		if old == "" || new == "" || old == new {
 			return
 		}
-		a.renameHeader(e, new)
+		a.renameHeaderAt(at(), new)
 	})
 }
 
@@ -291,54 +302,40 @@ func (a *app) addHeader() {
 	a.save()
 }
 
-// renameHeader updates the header text in entries.
-func (a *app) renameHeader(e model.Entry, new string) {
+// renameHeaderAt updates the header text of the section row at index i.
+func (a *app) renameHeaderAt(i int, new string) {
 	entries := slices.Clone(a.entries.Peek())
-	for i := range entries {
-		if entries[i].IsHeader && entries[i].Header == e.Header {
-			entries[i].Header = new
-			break
-		}
+	if i < 0 || i >= len(entries) || !entries[i].IsHeader {
+		return
 	}
+	entries[i].Header = new
 	a.entries.Set(entries)
 	a.save()
 }
 
-// deleteHeader removes the section and merges its files into the previous
-// section (or the default group when none).
-func (a *app) deleteHeader(e model.Entry) {
+// deleteHeaderAt removes the section at index i and merges its files into
+// the previous section (or the default group when none).
+func (a *app) deleteHeaderAt(i int) {
 	entries := a.entries.Peek()
-	var h int
-	for h = 0; h < len(entries); h++ {
-		if entries[h].IsHeader && entries[h].Header == e.Header {
-			break
-		}
-	}
-	if h >= len(entries) {
+	if i < 0 || i >= len(entries) || !entries[i].IsHeader {
 		return
 	}
 	// Find the section extent: header plus its files.
-	end := h + 1
+	end := i + 1
 	for end < len(entries) && !entries[end].IsHeader {
 		end++
 	}
-	files := slices.Clone(entries[h+1 : end])
+	files := slices.Clone(entries[i+1 : end])
 	// Target: after the previous header, else the very top (default group).
 	target := 0
-	for j := h - 1; j >= 0; j-- {
+	for j := i - 1; j >= 0; j-- {
 		if entries[j].IsHeader {
 			target = j + 1
 			break
 		}
 	}
-	var out []model.Entry
-	out = append(out, entries[:h]...)
-	out = append(out, entries[end:]...)
-	for _, f := range files {
-		out = slices.Insert(out, target, f)
-		target++
-	}
-	a.entries.Set(out)
+	out := slices.Concat(entries[:i], entries[end:])
+	a.entries.Set(slices.Insert(out, target, files...))
 	a.save()
 }
 
