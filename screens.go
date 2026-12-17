@@ -66,7 +66,7 @@ func (a *app) homeScreen() {
 
 // pickFolder opens the system folder picker.
 func (a *app) pickFolder() {
-	c := ui.Current()
+	c := a.uiCtx
 	parent := mygo.CurrentWindow()
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
@@ -123,7 +123,12 @@ func (a *app) startWatcher() {
 		log.Printf("watch %s: %v", a.folder, err)
 		return
 	}
-	c := ui.Current()
+	c := a.uiCtx
+	if c == nil {
+		// No window yet (started with -folder): the view sets uiCtx and the
+		// first screen build shows the folder content anyway.
+		return
+	}
 	go func() {
 		defer w.Close()
 		for {

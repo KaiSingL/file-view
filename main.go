@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"flag"
 	"log"
+	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -14,6 +17,10 @@ import (
 )
 
 func main() {
+	capture := flag.String("capture", "", "write a PNG of the window to this path once it shows, then quit")
+	screen := flag.String("screen", "", "start on this screen: home, folder or profiles (with -folder)")
+	folder := flag.String("folder", "", "folder to open at start")
+	flag.Parse()
 	mygo.App.SetName("File View")
 	app := newApp()
 	mygo.App.WhenReady(func() {
@@ -22,7 +29,7 @@ func main() {
 			{Role: mygo.RoleEditMenu},
 			{Role: mygo.RoleWindowMenu},
 		}))
-		mygo.NewWindow(mygo.WindowOptions{
+		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:          "File View",
 			Width:          720,
 			Height:         560,
@@ -33,6 +40,22 @@ func main() {
 			TitleBarHeight: 40,
 			Content:        ui.View(app.view),
 		})
+		if *folder != "" {
+			app.openFolder(*folder)
+		} else if *screen != "" {
+			app.screen.Set(*screen)
+		}
+		if *capture != "" {
+			go func() {
+				time.Sleep(2500 * time.Millisecond)
+				if png, err := win.CapturePage(); err == nil {
+					os.WriteFile(*capture, png, 0o644)
+				} else {
+					log.Print(err)
+				}
+				mygo.App.Quit()
+			}()
+		}
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
@@ -56,6 +79,9 @@ type app struct {
 	applyMsg *ui.Signal[string]
 	// watch cancels the folder watcher.
 	watch context.CancelFunc
+	// uiCtx is the window's ui context, captured when the view first runs;
+	// goroutines use it to hop back to the main thread.
+	uiCtx *ui.Context
 }
 
 func newApp() *app {
@@ -83,6 +109,7 @@ var (
 // view is the window's root view: a custom title bar drawn under the
 // system window controls, and the screen switch below it.
 func (a *app) view() {
+	a.uiCtx = ui.Current()
 	ui.Shortcut(ui.Cmd, ui.KeyK, func() { a.addHeader() })
 	ui.Shortcut(ui.Cmd, ui.KeyBackspace, func() { a.goHome() })
 	ui.Column().Style(page).Children(func() {

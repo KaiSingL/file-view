@@ -43,7 +43,8 @@ func (a *app) profilesScreen() {
 			}, func(p *profile.Profile) string {
 				return p.Name
 			}, func(p *profile.Profile, r ui.ListRow) {
-				idx := r.Index()
+				// Handlers run untracked: read the row's index there.
+				at := func() int { return ui.Untrack(r.Index) }
 				ui.Row().Style(profileCard).Children(func() {
 					ui.Column().Style(s.Grow(1)).Children(func() {
 						ui.Text(p.Name).Style(s.FontWeight(s.Bold))
@@ -52,12 +53,12 @@ func (a *app) profilesScreen() {
 					// Apply to the open folder, when one is open.
 					ui.Show(func() bool { return a.folder != "" }, func() {
 						iconBtn(icSparkles, "Apply to "+filepath.Base(a.folder), func() {
-							a.applyProfileAt(idx)
+							a.applyProfileAt(at())
 						})
 					}, nil)
 					iconBtn(icPencil, "Edit", func() { a.editProfile(p) })
-					iconBtn(icCopy, "Duplicate", func() { a.duplicateProfileAt(idx) })
-					iconBtn(icTrash, "Delete", func() { a.deleteProfileAt(idx) })
+					iconBtn(icCopy, "Duplicate", func() { a.duplicateProfileAt(at()) })
+					iconBtn(icTrash, "Delete", func() { a.deleteProfileAt(at()) })
 				})
 			}).Label("Profiles").Style(s.Grow(1))
 		})
@@ -314,7 +315,7 @@ func (a *app) doApply(st *applyState) {
 	}
 	folder := a.folder
 	recursive := st.recursive
-	c := ui.Current()
+	c := a.uiCtx
 	go func() {
 		if recursive {
 			profile.ApplyRecursive(p, folder, false)
