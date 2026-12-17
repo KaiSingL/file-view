@@ -19,13 +19,13 @@ import (
 // ---------- Home screen ----------
 
 var (
-	dropZone    = s.Of(s.Grow(1), s.Margin(24), s.Radius(12), s.BorderWidth(2), s.BorderColor(s.Palette.Border), s.Align(s.Center), s.Justify(s.Center), s.Gap(12))
+	dropZone    = s.Of(s.Height(220), s.Radius(12), s.BorderWidth(2), s.BorderColor(s.Palette.Border), s.Align(s.Center), s.Justify(s.Center), s.Gap(12))
 	dropZoneHot = s.Of(dropZone, s.BorderColor(s.Palette.Accent), s.Background(s.Palette.Surface))
 	recentRow   = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Padding(6, 8), s.Radius(6), s.Width(s.Fill))
 )
 
 func (a *app) homeScreen() {
-	ui.Column().Style(s.Grow(1), s.Padding(24, 32)).Children(func() {
+	ui.Column().Style(s.Grow(1), s.Padding(24, 32), s.Gap(12)).Children(func() {
 		over := ui.NewSignal(false)
 		ui.Column().
 			Style(s.Dynamic(func() s.Attr {
@@ -51,15 +51,16 @@ func (a *app) homeScreen() {
 					ui.Text("Select Folder…").Style(s.NoWrap(true))
 				})
 			})
-		// Recent folders
+		// Recent folders, clickable rows.
 		ui.Show(func() bool { return len(a.store.Recents) > 0 }, func() {
-			ui.Text("Recent folders").Style(s.Of(muted, s.FontWeight(s.Bold), s.Padding(12, 0, 0, 0)))
+			ui.Text("Recent folders").Style(s.Of(muted, s.FontWeight(s.Bold)))
 			ui.List(func() []string { return a.store.Recents }, func(r string) string { return r }, func(r string, _ ui.ListRow) {
 				ui.Row().Style(recentRow).Children(func() {
+					ui.Icon(icFolder).Style(s.TextColor(s.Palette.TextMuted))
 					ui.Text(r).Style(s.Grow(1), s.NoWrap(true))
-					ui.Button("Open").OnClick(func() { a.openFolder(r) })
+					ui.Text(filepath.Base(r)).Style(muted)
 				})
-			}).Label("Recent folders").Style(s.Grow(1), s.Margin(12, 0, 0, 0))
+			}).OnActivate(func(r string) { a.openFolder(r) }).Label("Recent folders").Style(s.Grow(1))
 		}, nil)
 	})
 }
@@ -96,7 +97,7 @@ func (a *app) openFolder(dir string) {
 	a.entries.Set(entries)
 	a.store.AddRecent(dir)
 	a.saveStore()
-	a.screen.Set("folder")
+	a.showScreen("folder")
 	a.startWatcher()
 }
 
@@ -176,8 +177,9 @@ var (
 
 func (a *app) folderScreen() {
 	ui.Column().Style(s.Grow(1), s.Padding(16, 20)).Children(func() {
-		// Toolbar row: add section; profiles live in the title-bar button.
+		// Toolbar row: Add Section pushed to the right edge.
 		ui.Row().Style(s.Gap(8), s.Margin(0, 0, 12, 0)).Children(func() {
+			ui.Box().Style(s.Grow(1))
 			ui.PrimaryButton("").Label("Add Section").Tooltip("Add a section header (Ctrl+K)").OnClick(func() { a.addHeader() }).Children(func() {
 				ui.Icon(icPlus)
 				ui.Text("Add Section").Style(s.NoWrap(true))
@@ -211,7 +213,7 @@ func (a *app) entriesList() {
 		} else {
 			a.fileRowView(e)
 		}
-	}).RowStyle(s.Direction(s.Horizontal)).OnActivate(func(e model.Entry) {
+	}).RowStyle(s.Of(s.Direction(s.Horizontal), s.Radius(6), s.Hover(s.Background(s.Palette.SurfaceHover)))).OnActivate(func(e model.Entry) {
 		if !e.IsHeader {
 			mygo.Shell.OpenPath(filepath.Join(a.folder, e.File))
 		}
@@ -225,13 +227,25 @@ func (a *app) entriesList() {
 	}).Label("Files").Style(s.Grow(1))
 }
 
-// headerRowView renders a section header with inline rename and delete.
+// deletePill is the cross icon in a pill, shown at the row's right.
+var deletePill = s.Of(
+	s.Radius(999),
+	s.Padding(2, 8),
+	s.Background(s.Transparent),
+	s.BorderWidth(0),
+	s.Hover(s.Background(s.Palette.SurfaceHover)),
+)
+
+// headerRowView renders a section header with inline rename and a pill
+// delete button at the right.
 func (a *app) headerRowView(e model.Entry) {
 	title := ui.NewSignal(e.Header)
 	ui.Row().Style(headerRow).Children(func() {
-		ui.EditableText(title).Style(s.FontSize(16), s.FontWeight(s.Bold))
-		iconBtn(icTrash, "Delete section (files move to the previous section)", func() {
+		ui.EditableText(title).Style(s.FontSize(16), s.FontWeight(s.Bold), s.Grow(1))
+		ui.Button("").Label("Delete section (files move to the previous section)").Tooltip("Delete section").Style(deletePill).OnClick(func() {
 			a.deleteHeader(e)
+		}).Children(func() {
+			ui.Icon(icX)
 		})
 	})
 	ui.Watch(title.Get, func(new, old string) {
@@ -242,10 +256,11 @@ func (a *app) headerRowView(e model.Entry) {
 	})
 }
 
-// fileRowView renders a file entry with an extension badge.
+// fileRowView renders a file entry: name without its extension, plus an
+// extension badge.
 func (a *app) fileRowView(e model.Entry) {
 	ui.Row().Style(fileRow).Children(func() {
-		ui.Text(e.File).Style(s.Grow(1), s.NoWrap(true))
+		ui.Text(strings.TrimSuffix(e.File, filepath.Ext(e.File))).Style(s.Grow(1), s.NoWrap(true))
 		ui.Text(extOf(e.File)).Style(s.Of(muted, s.FontSize(10), s.Padding(2, 6), s.Radius(4), s.Background(s.Palette.Surface)))
 	})
 }

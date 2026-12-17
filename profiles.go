@@ -72,6 +72,23 @@ func iconBtn(ic *ui.SVG, label string, run func()) ui.Element {
 	})
 }
 
+// plainBtn styles: no border, no background — just the content, with a
+// subtle hover.
+var plainBtn = s.Of(
+	s.Padding(4),
+	s.Radius(6),
+	s.Background(s.Transparent),
+	s.BorderWidth(0),
+	s.Hover(s.Background(s.Palette.SurfaceHover)),
+)
+
+// iconBtnPlain is an icon-only borderless button.
+func iconBtnPlain(ic *ui.SVG, label string, run func()) ui.Element {
+	return ui.Button("").Label(label).Tooltip(label).Style(s.Of(plainBtn, toolbarBtn)).OnClick(run).Children(func() {
+		ui.Icon(ic)
+	})
+}
+
 // deleteProfileAt removes the profile at index i from the store.
 func (a *app) deleteProfileAt(i int) {
 	if i < 0 || i >= len(a.store.Profiles) {
@@ -113,13 +130,9 @@ func (a *app) uniqueName(name string) string {
 	}
 }
 
-// doneProfiles returns to the previous screen (folder if open, else home).
+// doneProfiles returns to the screen that opened Profiles.
 func (a *app) doneProfiles() {
-	if a.folder != "" {
-		a.screen.Set("folder")
-		return
-	}
-	a.screen.Set("home")
+	a.goBack()
 }
 
 // editProfile opens the editor for the profile, or a new one for nil.
@@ -188,13 +201,13 @@ func (a *app) profileEditor() {
 				ui.Icon(icX)
 				ui.Text("Cancel").Style(s.NoWrap(true))
 			})
-			ui.PrimaryButton("").Label("Save").OnClick(func() {
+			ui.Button("").Label("Save").Tooltip("Save profile").Style(s.Of(plainBtn, s.Gap(6), s.Align(s.Center))).OnClick(func() {
 				p.Name = name.Peek()
 				p.Rules = rules.Peek()
 				a.commitProfile(p)
 				a.editing.Set(nil)
 			}).Children(func() {
-				ui.Icon(icSparkles)
+				ui.Icon(icSave)
 				ui.Text("Save").Style(s.NoWrap(true))
 			})
 		})
@@ -270,13 +283,10 @@ func (a *app) applyDialog() {
 				ui.Icon(icX)
 				ui.Text("Cancel").Style(s.NoWrap(true))
 			})
-			ui.PrimaryButton("").Label("Apply").OnClick(func() {
+			ui.PrimaryButton("Apply").OnClick(func() {
 				st.profileName = chosen.Get()
 				st.recursive = scope.Get()
 				a.doApply(st)
-			}).Children(func() {
-				ui.Icon(icSparkles)
-				ui.Text("Apply").Style(s.NoWrap(true))
 			})
 		})
 	})

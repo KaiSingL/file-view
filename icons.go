@@ -20,6 +20,7 @@ var (
 	icCopy       = mustIcon("copy.svg")
 	icPencil     = mustIcon("pencil.svg")
 	icX          = mustIcon("x.svg")
+	icSave       = mustIcon("save.svg")
 	icTrash      = mustIcon("trash.svg")
 	icFolder     = mustIcon("folder.svg")
 	icFolderOpen = mustIcon("folder-open.svg")

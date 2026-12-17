@@ -82,6 +82,32 @@ type app struct {
 	// uiCtx is the window's ui context, captured when the view first runs;
 	// goroutines use it to hop back to the main thread.
 	uiCtx *ui.Context
+	// backStack is the trail of screens before the current one.
+	backStack []string
+}
+
+// showScreen switches to screen s, remembering the current one for Back.
+func (a *app) showScreen(s string) {
+	if a.screen.Get() != s {
+		a.backStack = append(a.backStack, a.screen.Get())
+	}
+	a.screen.Set(s)
+}
+
+// goBack returns to the last screen shown, or home.
+func (a *app) goBack() {
+	if n := len(a.backStack); n > 0 {
+		prev := a.backStack[n-1]
+		a.backStack = a.backStack[:n-1]
+		if prev == "folder" && a.folder == "" {
+			// Folder was closed; can't return there.
+			a.screen.Set("home")
+			return
+		}
+		a.screen.Set(prev)
+		return
+	}
+	a.screen.Set("home")
 }
 
 func newApp() *app {
@@ -106,10 +132,32 @@ var (
 	toolbarBtn = s.Of(s.MinWidth(30), s.NoShrink(true))
 )
 
+// Theme colors: warm paper background with a slate accent.
+var (
+	bgColor     = s.Hex("#fdfaf4")
+	bgDark      = s.Hex("#1f1d1a")
+	accentColor = s.Hex("#4e5660")
+)
+
+// themed returns the window's theme for dark, with the app's background
+// and accent.
+func themed(dark bool) *ui.Theme {
+	t := ui.LightTheme()
+	if dark {
+		t = ui.DarkTheme()
+		t.Background = bgDark
+	} else {
+		t.Background = bgColor
+	}
+	return t.WithAccent(accentColor)
+}
+
 // view is the window's root view: a custom title bar drawn under the
 // system window controls, and the screen switch below it.
 func (a *app) view() {
 	a.uiCtx = ui.Current()
+	c := a.uiCtx
+	c.SetThemes(themed(false), themed(true))
 	ui.Shortcut(ui.Cmd, ui.KeyK, func() { a.addHeader() })
 	ui.Shortcut(ui.Cmd, ui.KeyBackspace, func() { a.goHome() })
 	ui.Column().Style(page).Children(func() {
@@ -120,9 +168,7 @@ func (a *app) view() {
 			return s.Of(s.Height(maxF(b.Height, 40)), s.Padding(0, b.Right+12, 0, b.Left+12), s.Align(s.Center), s.Gap(8))
 		})).Children(func() {
 			ui.Show(func() bool { return a.screen.Get() != "home" }, func() {
-				ui.Button("").Label("Back").Tooltip("Back to folder picker (Ctrl+Backspace)").Style(toolbarBtn).OnClick(func() { a.goHome() }).Children(func() {
-					ui.Icon(icBack)
-				})
+				iconBtnPlain(icBack, "Back", func() { a.goBack() })
 			}, nil)
 			ui.Text(func() string {
 				switch a.screen.Get() {
@@ -144,7 +190,7 @@ func (a *app) view() {
 					a.doneProfiles()
 					return
 				}
-				a.screen.Set("profiles")
+				a.showScreen("profiles")
 			}).Children(func() {
 				ui.Icon(icSliders)
 			})
