@@ -22,14 +22,15 @@ var (
 func (a *app) profilesScreen() {
 	ui.Column().Style(s.Grow(1), s.Padding(16, 20)).Children(func() {
 		ui.Row().Style(s.Gap(8), s.Margin(0, 0, 12, 0)).Children(func() {
-			ui.PrimaryButton("").Label("New Profile").OnClick(func() { a.editProfile(nil) }).Children(func() {
-				ui.Icon(icPlus)
-				ui.Text("New Profile").Style(s.NoWrap(true))
-			})
 			// Context: which folder Apply targets.
 			ui.Show(func() bool { return a.folder != "" }, func() {
 				ui.Text(func() string { return "Applying to: " + filepath.Base(a.folder) }).Style(muted)
 			}, nil)
+			ui.Box().Style(s.Grow(1))
+			ui.Button("").Label("New Profile").Tooltip("New Profile").Style(s.Of(plainBtn, s.Gap(6), s.Align(s.Center))).OnClick(func() { a.editProfile(nil) }).Children(func() {
+				ui.Icon(icSparkles)
+				ui.Text("New Profile").Style(s.NoWrap(true))
+			})
 		})
 		ui.Show(func() bool { return len(a.store.Profiles) == 0 }, func() {
 			ui.Text("No profiles yet. Create one to generate section titles from file-name rules.").Style(muted)

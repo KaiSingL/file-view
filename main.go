@@ -134,9 +134,10 @@ var (
 
 // Theme colors: warm paper background with a slate accent.
 var (
-	bgColor     = s.Hex("#fdfaf4")
-	bgDark      = s.Hex("#1f1d1a")
-	accentColor = s.Hex("#4e5660")
+	bgColor      = s.Hex("#f6f3ec")
+	contentColor = s.Hex("#fdfaf4")
+	bgDark       = s.Hex("#1f1d1a")
+	accentColor  = s.Hex("#4e5660")
 )
 
 // themed returns the window's theme for dark, with the app's background
@@ -148,6 +149,7 @@ func themed(dark bool) *ui.Theme {
 		t.Background = bgDark
 	} else {
 		t.Background = bgColor
+		t.Surface = contentColor
 	}
 	return t.WithAccent(accentColor)
 }
@@ -185,15 +187,13 @@ func (a *app) view() {
 			}).Style(titleStyle)
 			// Pushes the profiles button to the right end of the bar.
 			ui.Box().Style(s.Grow(1))
-			ui.Button("").Label("Manage Profiles").Tooltip("Manage Profiles").Style(toolbarBtn).OnClick(func() {
-				if a.screen.Get() == "profiles" {
-					a.doneProfiles()
-					return
-				}
-				a.showScreen("profiles")
-			}).Children(func() {
-				ui.Icon(icSliders)
-			})
+			ui.Show(func() bool { return a.screen.Get() != "profiles" }, func() {
+				ui.Button("").Label("Manage Profiles").Tooltip("Manage Profiles").Style(toolbarBtn).OnClick(func() {
+					a.showScreen("profiles")
+				}).Children(func() {
+					ui.Icon(icSparkles)
+				})
+			}, nil)
 		})
 		// Body switches between screens.
 		ui.Show(func() bool { return a.screen.Get() == "home" }, func() { a.homeScreen() }, nil)
