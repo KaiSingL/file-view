@@ -43,7 +43,13 @@ func main() {
 		if *folder != "" {
 			app.openFolder(*folder)
 		}
-		if *screen != "" {
+		if *screen == "editor" {
+			if len(app.store.Profiles) > 0 {
+				app.editProfile(&app.store.Profiles[0])
+			} else {
+				app.editProfile(nil)
+			}
+		} else if *screen != "" {
 			app.screen.Set(*screen)
 		}
 		if *capture != "" {
@@ -67,7 +73,7 @@ func main() {
 // profile store.
 type app struct {
 	store   *profile.Store
-	folder  string
+	folder  *ui.Signal[string]
 	entries *ui.Signal[[]model.Entry]
 	// screen is "home", "folder" or "profiles".
 	screen *ui.Signal[string]
@@ -100,7 +106,7 @@ func (a *app) goBack() {
 	if n := len(a.backStack); n > 0 {
 		prev := a.backStack[n-1]
 		a.backStack = a.backStack[:n-1]
-		if prev == "folder" && a.folder == "" {
+		if prev == "folder" && a.folder.Get() == "" {
 			// Folder was closed; can't return there.
 			a.screen.Set("home")
 			return
@@ -118,6 +124,7 @@ func newApp() *app {
 	}
 	return &app{
 		store:    store,
+		folder:   ui.NewSignal(""),
 		entries:  ui.NewSignalFunc([]model.Entry{}, entriesEqual),
 		screen:   ui.NewSignal("home"),
 		editing:  ui.NewSignal[*profile.Profile](nil),
@@ -176,10 +183,10 @@ func (a *app) view() {
 			ui.Text(func() string {
 				switch a.screen.Get() {
 				case "folder":
-					if a.folder == "" {
+					if a.folder.Get() == "" {
 						return "File View"
 					}
-					return filepath.Base(a.folder)
+					return filepath.Base(a.folder.Get())
 				case "profiles":
 					return "Profiles"
 				default:

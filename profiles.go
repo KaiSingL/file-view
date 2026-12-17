@@ -25,8 +25,8 @@ func (a *app) profilesScreen() {
 	ui.Column().Style(s.Grow(1), s.Padding(16, 20)).Children(func() {
 		ui.Row().Style(s.Gap(8), s.Margin(0, 0, 12, 0)).Children(func() {
 			// Context: which folder Apply targets.
-			ui.Show(func() bool { return a.folder != "" }, func() {
-				ui.Text(func() string { return "Applying to: " + filepath.Base(a.folder) }).Style(muted)
+			ui.Show(func() bool { return a.folder.Get() != "" }, func() {
+				ui.Text(func() string { return "Applying to: " + filepath.Base(a.folder.Get()) }).Style(muted)
 			}, nil)
 			ui.Box().Style(s.Grow(1))
 			ui.Button("").Label("New Profile").Tooltip("New Profile").Style(ghostBtn).OnClick(func() { a.editProfile(nil) }).Children(func() {
@@ -55,8 +55,8 @@ func (a *app) profilesScreen() {
 							ui.Text(strconv.Itoa(len(p.Rules)) + " rules").Style(muted)
 						})
 						// Apply to the open folder, when one is open.
-						ui.Show(func() bool { return a.folder != "" }, func() {
-							iconBtnPlain(icSparkles, "Apply to "+filepath.Base(a.folder), func() {
+						ui.Show(func() bool { return a.folder.Get() != "" }, func() {
+							iconBtnPlainImage(icWand, "Apply to "+filepath.Base(a.folder.Peek()), func() {
 								a.applyProfileAt(at())
 							})
 						}, nil)
@@ -87,6 +87,14 @@ var ghostBtn = s.Of(plainBtn, s.Gap(6), s.Align(s.Center))
 func iconBtnPlain(ic *ui.SVG, label string, run func()) ui.Element {
 	return ui.Button("").Label(label).Tooltip(label).Style(s.Of(plainBtn, toolbarBtn)).OnClick(run).Children(func() {
 		ui.Icon(ic)
+	})
+}
+
+// iconBtnPlainImage is a borderless button showing a colored image icon
+// (an SVG in its own colors, not the text color).
+func iconBtnPlainImage(img *ui.SVG, label string, run func()) ui.Element {
+	return ui.Button("").Label(label).Tooltip(label).Style(s.Of(plainBtn, toolbarBtn)).OnClick(run).Children(func() {
+		ui.Image(img).Style(s.Width(18), s.Height(18))
 	})
 }
 
@@ -198,7 +206,7 @@ func (a *app) profileEditor() {
 			ui.Text("Add Rule").Style(s.NoWrap(true))
 		})
 		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Margin(0, 12, 0, 0)).Children(func() {
-			ui.Button("").Label("Cancel").OnClick(func() { a.editing.Set(nil) }).Children(func() {
+			ui.Button("").Label("Cancel").Tooltip("Cancel").Style(ghostBtn).OnClick(func() { a.editing.Set(nil) }).Children(func() {
 				ui.Icon(icX)
 				ui.Text("Cancel").Style(s.NoWrap(true))
 			})
@@ -239,7 +247,7 @@ func (a *app) openApplyDialog() {
 
 // applyProfileAt opens the apply dialog with the profile at index i chosen.
 func (a *app) applyProfileAt(i int) {
-	if i < 0 || i >= len(a.store.Profiles) || a.folder == "" {
+	if i < 0 || i >= len(a.store.Profiles) || a.folder.Get() == "" {
 		return
 	}
 	a.applyMsg.Set("")
@@ -256,7 +264,7 @@ func (a *app) applyDialog() {
 	ui.DialogFor(a.applying, func(st *applyState, panel ui.Element) {
 		panel.Style(s.Width(440), s.Padding(24))
 		ui.Text("Apply Profile").Style(s.FontSize(18), s.FontWeight(s.Bold))
-		ui.Text("to " + a.folder).Style(muted)
+		ui.Text(func() string { return "to " + a.folder.Get() }).Style(muted)
 		ui.Text("Profile").Style(s.FontWeight(s.Bold))
 		names := func() []string {
 			out := []string{}
@@ -273,14 +281,14 @@ func (a *app) applyDialog() {
 			ui.Text(a.applyMsg).Style(muted)
 		}, nil)
 		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Margin(0, 12, 0, 0)).Children(func() {
-			ui.Button("").Label("Preview").OnClick(func() {
+			ui.Button("").Label("Preview").Tooltip("Preview").Style(ghostBtn).OnClick(func() {
 				st.profileName = chosen.Get()
 				a.previewApply(st)
 			}).Children(func() {
 				ui.Icon(icList)
 				ui.Text("Preview").Style(s.NoWrap(true))
 			})
-			ui.Button("").Label("Cancel").OnClick(func() { a.applying.Set(nil) }).Children(func() {
+			ui.Button("").Label("Cancel").Tooltip("Cancel").Style(ghostBtn).OnClick(func() { a.applying.Set(nil) }).Children(func() {
 				ui.Icon(icX)
 				ui.Text("Cancel").Style(s.NoWrap(true))
 			})
@@ -295,7 +303,7 @@ func (a *app) applyDialog() {
 
 // previewApply shows what the current profile would produce.
 func (a *app) previewApply(st *applyState) {
-	files, _ := listFilesOf(a.folder)
+	files, _ := listFilesOf(a.folder.Get())
 	sections, unmatched := a.currentProfile(st).Preview(files)
 	grouped := 0
 	for _, sec := range sections {
@@ -321,10 +329,10 @@ func (a *app) currentProfile(st *applyState) *profile.Profile {
 // doApply runs the profile on the folder, then reloads it.
 func (a *app) doApply(st *applyState) {
 	p := a.currentProfile(st)
-	if p == nil || a.folder == "" {
+	if p == nil || a.folder.Get() == "" {
 		return
 	}
-	folder := a.folder
+	folder := a.folder.Get()
 	recursive := st.recursive
 	c := a.uiCtx
 	go func() {

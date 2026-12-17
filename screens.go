@@ -88,7 +88,7 @@ func (a *app) openFolder(dir string) {
 		a.watch()
 		a.watch = nil
 	}
-	a.folder = dir
+	a.folder.Set(dir)
 	entries, err := model.Read(dir)
 	if err != nil {
 		log.Printf("read %s: %v", dir, err)
@@ -107,19 +107,19 @@ func (a *app) goHome() {
 		a.watch()
 		a.watch = nil
 	}
-	a.folder = ""
+	a.folder.Set("")
 	a.entries.Set(nil)
 	a.screen.Set("home")
 }
 
 // startWatcher watches a.folder for file changes and reconciles.
 func (a *app) startWatcher() {
-	if a.folder == "" {
+	if a.folder.Get() == "" {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.watch = cancel
-	w, err := mygo.WatchFiles(ctx, a.folder, mygo.FileWatchOptions{})
+	w, err := mygo.WatchFiles(ctx, a.folder.Get(), mygo.FileWatchOptions{})
 	if err != nil {
 		log.Printf("watch %s: %v", a.folder, err)
 		return
@@ -140,10 +140,10 @@ func (a *app) startWatcher() {
 			_ = events
 			// Reconcile on the main thread.
 			c.After(0, func() {
-				if a.folder == "" {
+				if a.folder.Get() == "" {
 					return
 				}
-				entries := model.Reconcile(a.entries.Peek(), a.folder)
+				entries := model.Reconcile(a.entries.Peek(), a.folder.Get())
 				a.entries.Set(entries)
 				a.save()
 			})
@@ -153,10 +153,10 @@ func (a *app) startWatcher() {
 
 // save writes file_groups.yaml for the current folder.
 func (a *app) save() {
-	if a.folder == "" {
+	if a.folder.Get() == "" {
 		return
 	}
-	if err := model.Write(a.folder, a.entries.Peek()); err != nil {
+	if err := model.Write(a.folder.Get(), a.entries.Peek()); err != nil {
 		log.Printf("write: %v", err)
 	}
 }
@@ -188,7 +188,7 @@ func (a *app) folderScreen() {
 		// The list, or the empty state.
 		ui.Show(func() bool { return len(a.entries.Get()) == 0 }, func() {
 			ui.Text(func() string {
-				if hasSubdirs(a.folder) {
+				if hasSubdirs(a.folder.Get()) {
 					return "No file in this folder\nsubfolders are hidden by design"
 				}
 				return "No files in this folder"
@@ -215,7 +215,7 @@ func (a *app) entriesList() {
 		}
 	}).RowStyle(s.Of(s.Direction(s.Horizontal), s.Radius(6), s.Hover(s.Background(s.Palette.SurfaceHover)))).OnActivate(func(e model.Entry) {
 		if !e.IsHeader {
-			mygo.Shell.OpenPath(filepath.Join(a.folder, e.File))
+			mygo.Shell.OpenPath(filepath.Join(a.folder.Get(), e.File))
 		}
 	}).Reorder(func(rows []int, to int) {
 		entries := a.entries.Peek()
