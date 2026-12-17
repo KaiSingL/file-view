@@ -15,8 +15,10 @@ import (
 // ---------- Profiles screen ----------
 
 var (
-	profileCard = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Padding(12, 16), s.Radius(8), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Background(s.Palette.Surface), s.Width(s.Fill))
-	ruleRow     = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Padding(6, 8), s.Radius(6))
+	profileRow = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Padding(12, 16), s.Hover(s.Background(s.Palette.SurfaceHover)))
+	// listCard wraps the whole profile list in one bordered surface.
+	listCard = s.Of(s.Radius(8), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Background(s.Palette.Surface), s.Width(s.Fill))
+	ruleRow  = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Padding(6, 8), s.Radius(6))
 )
 
 func (a *app) profilesScreen() {
@@ -35,41 +37,36 @@ func (a *app) profilesScreen() {
 		ui.Show(func() bool { return len(a.store.Profiles) == 0 }, func() {
 			ui.Text("No profiles yet. Create one to generate section titles from file-name rules.").Style(muted)
 		}, func() {
-			ui.List(func() []*profile.Profile {
-				out := make([]*profile.Profile, len(a.store.Profiles))
-				for i := range a.store.Profiles {
-					out[i] = &a.store.Profiles[i]
-				}
-				return out
-			}, func(p *profile.Profile) string {
-				return p.Name
-			}, func(p *profile.Profile, r ui.ListRow) {
-				// Handlers run untracked: read the row's index there.
-				at := func() int { return ui.Untrack(r.Index) }
-				ui.Row().Style(profileCard).Children(func() {
-					ui.Column().Style(s.Grow(1)).Children(func() {
-						ui.Text(p.Name).Style(s.FontWeight(s.Bold))
-						ui.Text(strconv.Itoa(len(p.Rules)) + " rules").Style(muted)
-					})
-					// Apply to the open folder, when one is open.
-					ui.Show(func() bool { return a.folder != "" }, func() {
-						iconBtn(icSparkles, "Apply to "+filepath.Base(a.folder), func() {
-							a.applyProfileAt(at())
+			ui.Column().Style(listCard).Children(func() {
+				ui.List(func() []*profile.Profile {
+					out := make([]*profile.Profile, len(a.store.Profiles))
+					for i := range a.store.Profiles {
+						out[i] = &a.store.Profiles[i]
+					}
+					return out
+				}, func(p *profile.Profile) string {
+					return p.Name
+				}, func(p *profile.Profile, r ui.ListRow) {
+					// Handlers run untracked: read the row's index there.
+					at := func() int { return ui.Untrack(r.Index) }
+					ui.Row().Style(profileRow).Children(func() {
+						ui.Column().Style(s.Grow(1)).Children(func() {
+							ui.Text(p.Name).Style(s.FontWeight(s.Bold))
+							ui.Text(strconv.Itoa(len(p.Rules)) + " rules").Style(muted)
 						})
-					}, nil)
-					iconBtn(icPencil, "Edit", func() { a.editProfile(p) })
-					iconBtn(icCopy, "Duplicate", func() { a.duplicateProfileAt(at()) })
-					iconBtn(icTrash, "Delete", func() { a.deleteProfileAt(at()) })
-				})
-			}).RowStyle(s.Margin(0, 0, 10, 0)).Label("Profiles").Style(s.Grow(1))
+						// Apply to the open folder, when one is open.
+						ui.Show(func() bool { return a.folder != "" }, func() {
+							iconBtnPlain(icSparkles, "Apply to "+filepath.Base(a.folder), func() {
+								a.applyProfileAt(at())
+							})
+						}, nil)
+						iconBtnPlain(icPencil, "Edit", func() { a.editProfile(p) })
+						iconBtnPlain(icCopy, "Duplicate", func() { a.duplicateProfileAt(at()) })
+						iconBtnPlain(icTrash, "Delete", func() { a.deleteProfileAt(at()) })
+					})
+				}).Label("Profiles")
+			})
 		})
-	})
-}
-
-// iconBtn is a small icon-only button with a label for accessibility.
-func iconBtn(ic *ui.SVG, label string, run func()) ui.Element {
-	return ui.Button("").Label(label).Tooltip(label).Style(toolbarBtn).OnClick(run).Children(func() {
-		ui.Icon(ic)
 	})
 }
 
@@ -179,7 +176,7 @@ func (a *app) profileEditor() {
 				ui.TextInput(pat).Placeholder("Pattern, e.g. *_agenda_*.docx").Style(s.Width(260)).Label("Pattern")
 				ui.Text("→").Style(muted)
 				ui.TextInput(hdr).Placeholder("Section title").Style(s.Grow(1)).Label("Section title")
-				iconBtn(icX, "Delete rule", func() {
+				iconBtnPlain(icX, "Delete rule", func() {
 					rules.Update(func(rs []profile.Rule) []profile.Rule {
 						i := slices.Index(rs, r)
 						if i < 0 {

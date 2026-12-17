@@ -21,7 +21,7 @@ func main() {
 	screen := flag.String("screen", "", "start on this screen: home, folder or profiles (with -folder)")
 	folder := flag.String("folder", "", "folder to open at start")
 	flag.Parse()
-	mygo.App.SetName("File View")
+	mygo.App.SetName(profile.AppName)
 	app := newApp()
 	mygo.App.WhenReady(func() {
 		mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
@@ -42,7 +42,8 @@ func main() {
 		})
 		if *folder != "" {
 			app.openFolder(*folder)
-		} else if *screen != "" {
+		}
+		if *screen != "" {
 			app.screen.Set(*screen)
 		}
 		if *capture != "" {

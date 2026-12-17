@@ -6,14 +6,22 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"time"
 )
+
+// AppName names the app; the user data mirror lives under it.
+const AppName = "File View"
+
+// StoreFile is the profile store's file name.
+const StoreFile = "profiles.json"
 
 // Store holds the user's profiles and recent folders. For a portable app
 // it lives beside the executable, falling back to the user data directory
-// when the exe's folder is not writable.
+// when the exe's folder is not writable. Every save also mirrors to the
+// user data directory, so recents and profiles survive rebuilds and
+// moving the exe.
 type Store struct {
-	path     string
+	path     string    // primary: beside the exe (portable)
+	second   string    // mirror: stable user data directory
 	Profiles []Profile `json:"profiles"`
 	Recents  []string  `json:"recents"`
 }
@@ -21,20 +29,28 @@ type Store struct {
 // ErrRead profiles file unreadable.
 var ErrRead = errors.New("could not read profiles file")
 
-// DefaultPath returns the directory profiles.json lives in: the exe's
-// folder when writable, else the user data directory.
+// mirrorDir returns the stable per-user directory the store mirrors to.
+// Tests override it.
+var mirrorDir = func() string {
+	if dir, err := os.UserConfigDir(); err == nil {
+		return filepath.Join(dir, AppName)
+	}
+	return ""
+}
+
+// DefaultPath returns the directory the primary profiles.json lives in:
+// the exe's folder when writable, else the user data directory.
 func DefaultPath() string {
 	if exe, err := os.Executable(); err == nil {
 		dir := filepath.Dir(exe)
 		if probe := filepath.Join(dir, ".fileview-write-test"); writeOK(probe) {
-			return filepath.Join(dir, "profiles.json")
+			return filepath.Join(dir, StoreFile)
 		}
 	}
-	// Fall back to user data dir (mygo.PathUserData equivalent).
 	if dir, err := os.UserConfigDir(); err == nil {
-		return filepath.Join(dir, "File View", "profiles.json")
+		return filepath.Join(dir, AppName, StoreFile)
 	}
-	return "profiles.json"
+	return StoreFile
 }
 
 func writeOK(p string) bool {
@@ -45,36 +61,67 @@ func writeOK(p string) bool {
 	return true
 }
 
-// Load reads the store from path, seeding built-in profiles on first run.
+// Load reads the store, seeding built-in profiles on first run. When the
+// primary file beside the exe is missing, it falls back to the user data
+// mirror, so the store survives rebuilds and moving the exe.
 func Load(path string) (*Store, error) {
-	s := &Store{path: path}
+	s := &Store{path: path, second: mirrorDir()}
 	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) && s.second != "" {
+		// No store beside the exe: try the stable mirror.
+		if mb, merr := os.ReadFile(s.mirrorPath()); merr == nil {
+			if jerr := json.Unmarshal(mb, s); jerr == nil {
+				return s, nil
+			}
+		}
+	}
 	switch {
 	case err == nil:
 		if jsonErr := json.Unmarshal(b, s); jsonErr != nil {
 			// Corrupt file: fall back to the seeds and report the error.
-			*s = Store{path: path, Profiles: seededProfiles()}
+			*s = Store{path: path, second: s.second, Profiles: seededProfiles()}
 			return s, errors.Join(ErrRead, jsonErr)
 		}
 	case errors.Is(err, os.ErrNotExist):
 		s.Profiles = seededProfiles()
 	default:
 		// Unreadable file: keep the seed but surface the error.
-		*s = Store{path: path, Profiles: seededProfiles()}
+		*s = Store{path: path, second: s.second, Profiles: seededProfiles()}
 	}
 	return s, nil
 }
 
-// Save writes the store to its path.
+func (s *Store) mirrorPath() string {
+	if s.second == "" {
+		return ""
+	}
+	return filepath.Join(s.second, StoreFile)
+}
+
+// Save writes the store to its path and mirrors it to the user data
+// directory. It returns an error only when both writes fail.
 func (s *Store) Save() error {
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err
 	}
+	var primaryErr, secondErr error
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
-		return err
+		primaryErr = err
+	} else if err := os.WriteFile(s.path, b, 0o644); err != nil {
+		primaryErr = err
 	}
-	return os.WriteFile(s.path, b, 0o644)
+	if mp := s.mirrorPath(); mp != "" {
+		if err := os.MkdirAll(s.second, 0o755); err != nil {
+			secondErr = err
+		} else if err := os.WriteFile(mp, b, 0o644); err != nil {
+			secondErr = err
+		}
+	}
+	if primaryErr != nil && secondErr != nil {
+		return errors.Join(primaryErr, secondErr)
+	}
+	return nil
 }
 
 // AddRecent remembers dir at the head of the recent list, deduplicated
@@ -145,6 +192,3 @@ func seededProfiles() []Profile {
 	}
 	return []Profile{rtpcs, vrms}
 }
-
-// time import guard for future use.
-var _ = time.Now

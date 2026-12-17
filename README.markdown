@@ -19,7 +19,7 @@ File View is a portable file organizer built with [MyGo](https://mygo.run) (Go, 
 ## Where data lives (portable)
 
 - `file_groups.yaml` — in each organized folder.
-- `profiles.json` — profiles and recent folders, stored **next to the executable**. If that folder is read-only, the app falls back to the user config directory.
+- `profiles.json` — profiles and recent folders, stored **next to the executable**. Every save also mirrors to the user config directory (`%AppData%\File View`), so recents and profiles survive rebuilds and moving the exe; if the exe-side store is missing or its folder is read-only, the mirror takes over.
 
 ## Development
 
