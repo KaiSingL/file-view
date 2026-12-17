@@ -52,14 +52,15 @@ func Load(path string) (*Store, error) {
 	switch {
 	case err == nil:
 		if jsonErr := json.Unmarshal(b, s); jsonErr != nil {
-			return nil, errors.Join(ErrRead, jsonErr)
+			// Corrupt file: fall back to the seeds and report the error.
+			*s = Store{path: path, Profiles: seededProfiles()}
+			return s, errors.Join(ErrRead, jsonErr)
 		}
-		s.path = path
 	case errors.Is(err, os.ErrNotExist):
 		s.Profiles = seededProfiles()
 	default:
 		// Unreadable file: keep the seed but surface the error.
-		s.Profiles = seededProfiles()
+		*s = Store{path: path, Profiles: seededProfiles()}
 	}
 	return s, nil
 }
