@@ -27,7 +27,7 @@ Requires Go 1.27+. Native UI needs no Bun, no frontend build.
 
 ```
 go tool mygo dev      # develop: rebuilds and relaunches on file changes
-go tool mygo build    # package: dist/windows-amd64/File View.exe
+go tool mygo build    # package: build/windows-amd64/File View.exe
 go test ./...         # model + profile engine tests
 ```
 
