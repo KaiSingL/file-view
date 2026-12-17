@@ -49,6 +49,16 @@ func main() {
 			} else {
 				app.editProfile(nil)
 			}
+		} else if *screen == "apply" {
+			if app.folder.Get() != "" && len(app.store.Profiles) > 0 {
+				st := &applyState{profileName: app.store.Profiles[0].Name, previewed: true}
+				if p := app.currentProfile(st); p != nil {
+					files, _ := listFilesOf(app.folder.Get())
+					r := p.PreviewResult(files)
+					st.preview = &r
+				}
+				app.applying.Set(st)
+			}
 		} else if *screen != "" {
 			app.screen.Set(*screen)
 		}
@@ -83,7 +93,6 @@ type app struct {
 	editingOrigin string
 	// applying is the apply dialog's state, nil when closed.
 	applying *ui.Signal[*applyState]
-	applyMsg *ui.Signal[string]
 	// watch cancels the folder watcher.
 	watch context.CancelFunc
 	// uiCtx is the window's ui context, captured when the view first runs;
@@ -129,7 +138,6 @@ func newApp() *app {
 		screen:   ui.NewSignal("home"),
 		editing:  ui.NewSignal[*profile.Profile](nil),
 		applying: ui.NewSignal[*applyState](nil),
-		applyMsg: ui.NewSignal(""),
 	}
 }
 

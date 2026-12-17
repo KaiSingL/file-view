@@ -117,6 +117,12 @@ func (p *Profile) Preview(files []string) (sections []Section, unmatched []strin
 	return sections, unmatched
 }
 
+// PreviewResult is Preview as a single result value.
+func (p *Profile) PreviewResult(files []string) Result {
+	sections, unmatched := p.Preview(files)
+	return Result{Sections: sections, Unmatched: unmatched}
+}
+
 // Section is an output section for preview and apply.
 type Section struct {
 	Header string
