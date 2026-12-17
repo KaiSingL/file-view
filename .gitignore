@@ -2,6 +2,7 @@
 build/
 build-*/
 dist/
+dist2/
 
 # Local dev app
 .mygo/
