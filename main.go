@@ -188,11 +188,7 @@ func (a *app) view() {
 			// Pushes the profiles button to the right end of the bar.
 			ui.Box().Style(s.Grow(1))
 			ui.Show(func() bool { return a.screen.Get() != "profiles" }, func() {
-				ui.Button("").Label("Manage Profiles").Tooltip("Manage Profiles").Style(toolbarBtn).OnClick(func() {
-					a.showScreen("profiles")
-				}).Children(func() {
-					ui.Icon(icSparkles)
-				})
+				iconBtnPlain(icSparkles, "Manage Profiles", func() { a.showScreen("profiles") })
 			}, nil)
 		})
 		// Body switches between screens.

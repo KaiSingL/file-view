@@ -60,7 +60,7 @@ func (a *app) homeScreen() {
 					ui.Text(r).Style(s.Grow(1), s.NoWrap(true))
 					ui.Text(filepath.Base(r)).Style(muted)
 				})
-			}).OnActivate(func(r string) { a.openFolder(r) }).Label("Recent folders").Style(s.Grow(1))
+			}).RowStyle(s.Of(s.Radius(6), s.Hover(s.Background(s.Palette.SurfaceHover)))).OnActivate(func(r string) { a.openFolder(r) }).Label("Recent folders").Style(s.Grow(1))
 		}, nil)
 	})
 }
@@ -177,10 +177,10 @@ var (
 
 func (a *app) folderScreen() {
 	ui.Column().Style(s.Grow(1), s.Padding(16, 20)).Children(func() {
-		// Toolbar row: Add Section pushed to the right edge.
+		// Toolbar row: Add Section (plain style) pushed to the right edge.
 		ui.Row().Style(s.Gap(8), s.Margin(0, 0, 12, 0)).Children(func() {
 			ui.Box().Style(s.Grow(1))
-			ui.PrimaryButton("").Label("Add Section").Tooltip("Add a section header (Ctrl+K)").OnClick(func() { a.addHeader() }).Children(func() {
+			ui.Button("").Label("Add Section").Tooltip("Add a section header (Ctrl+K)").Style(ghostBtn).OnClick(func() { a.addHeader() }).Children(func() {
 				ui.Icon(icPlus)
 				ui.Text("Add Section").Style(s.NoWrap(true))
 			})

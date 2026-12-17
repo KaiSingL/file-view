@@ -27,8 +27,8 @@ func (a *app) profilesScreen() {
 				ui.Text(func() string { return "Applying to: " + filepath.Base(a.folder) }).Style(muted)
 			}, nil)
 			ui.Box().Style(s.Grow(1))
-			ui.Button("").Label("New Profile").Tooltip("New Profile").Style(s.Of(plainBtn, s.Gap(6), s.Align(s.Center))).OnClick(func() { a.editProfile(nil) }).Children(func() {
-				ui.Icon(icSparkles)
+			ui.Button("").Label("New Profile").Tooltip("New Profile").Style(ghostBtn).OnClick(func() { a.editProfile(nil) }).Children(func() {
+				ui.Icon(icPlus)
 				ui.Text("New Profile").Style(s.NoWrap(true))
 			})
 		})
@@ -82,6 +82,9 @@ var plainBtn = s.Of(
 	s.BorderWidth(0),
 	s.Hover(s.Background(s.Palette.SurfaceHover)),
 )
+
+// ghostBtn is a plain text+icon button: no border, no background.
+var ghostBtn = s.Of(plainBtn, s.Gap(6), s.Align(s.Center))
 
 // iconBtnPlain is an icon-only borderless button.
 func iconBtnPlain(ic *ui.SVG, label string, run func()) ui.Element {
