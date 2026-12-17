@@ -1,69 +1,46 @@
 # File View
 
-File View is a simple file explorer application built with PySide6 that allows users to organize files within a selected folder into groups using headers. The grouping information is saved in a YAML file within the folder, making it easy to manage and revisit the organization.
+File View is a portable file organizer built with [MyGo](https://mygo.run) (Go, native UI — no WebView, no runtime dependencies). It groups the files in a folder under titled sections, and can generate those sections from **profiles**: reusable, ordered rules that map file-name patterns to section titles.
 
 ## Features
 
-- Select a folder by dragging and dropping or using the "Select Folder" button.
-- View files in the selected folder, organized into groups with headers.
-- Add new headers using `Ctrl+K` or the "+" button in the toolbar.
-- Edit headers by double-clicking on them.
-- Delete headers, which moves the files under that header to the default group.
-- Open files by double-clicking on them.
-- Go back to the folder selection screen using `Ctrl+Backspace` or the "<" button in the toolbar.
-- Automatically updates the file list when files are added or removed from the folder.
-- Adapts to the system's light or dark theme.
+- Open a folder by dropping it on the window or using **Select Folder…**; recent folders are remembered.
+- Files are listed under section headers; drag rows to reorganize, drag headers to reorder sections.
+- Double-click a header to rename it; **×** deletes a section (its files move to the previous section).
+- Double-click a file to open it with its default app. Ctrl+K adds a section, Ctrl+Backspace goes back.
+- Changes are saved to `file_groups.yaml` in the folder — the same format the old Python app and the PowerShell scripts wrote, so existing folders keep working.
+- The folder is watched: files added or removed outside the app appear or disappear live.
+- **Profiles** (the new feature): a profile is an ordered list of rules `pattern → section title`. Patterns use PowerShell `-like` wildcards (`*`, `?`, `[a-z]`), case-insensitive, matched against the whole file name. First match wins; files matching no rule stay in the untitled default group.
+- **Apply Profile…**: preview the result (sections / grouped / ungrouped counts) and write `file_groups.yaml` — for this folder or for it and its subfolders.
+- Manage profiles in-app: create, edit (reorder rules, add, delete), duplicate, delete. Profiles are seeded from the legacy RTPCS and VRMS scripts on first run.
+- Follows the system light/dark theme automatically.
 
-## Requirements
+## Where data lives (portable)
 
-- Python 3.x
-- PySide6
-- PyYAML
+- `file_groups.yaml` — in each organized folder.
+- `profiles.json` — profiles and recent folders, stored **next to the executable**. If that folder is read-only, the app falls back to the user config directory.
 
-## Installation
+## Development
 
-1. Ensure that Python is installed on your system.
-2. Install the required modules using pip:
-   ```
-   pip install PySide6 PyYAML
-   ```
-3. Place the "assets" folder containing `FolderIconDark.png`, `FolderIconLight.png`, and `AppIcon.ico` in the same directory as the script.
-
-## Usage
-
-1. Run the application by executing:
-   ```
-   python file_explorer.py
-   ```
-2. Select a folder by dragging and dropping it onto the application window or by clicking the "Select Folder" button.
-3. Once a folder is selected, the files will be displayed. You can add headers to group the files.
-4. To add a header, press `Ctrl+K` or click the "+" button in the toolbar.
-5. To edit a header, double-click on it and type the new text.
-6. To delete a header, click the "×" button next to it. The files under that header will be moved to the default group.
-7. To open a file, double-click on it.
-8. To go back to the folder selection screen, press `Ctrl+Backspace` or click the "<" button in the toolbar.
-
-## Packaging with PyInstaller
-
-To create a standalone executable for the application, you can use PyInstaller to package the script along with its dependencies and assets. Run the following command in the directory containing `file_explorer.py` and the `assets` folder:
+Requires Go 1.27+. Native UI needs no Bun, no frontend build.
 
 ```
-pyinstaller --onefile --windowed --add-data "assets;assets" --icon=assets/AppIcon.ico --name "File View" file_explorer.py
+go tool mygo dev      # develop: rebuilds and relaunches on file changes
+go tool mygo build    # package: dist/windows-amd64/File View.exe
+go test ./...         # model + profile engine tests
 ```
 
-### Explanation of the command:
-- `--onefile`: Packages the application into a single executable file.
-- `--windowed`: Runs the application without a console window (suitable for GUI applications).
-- `--add-data "assets;assets"`: Includes the `assets` folder in the packaged executable, ensuring icons are available.
-- `--icon=assets/AppIcon.ico`: Sets the application icon for the executable.
-- `--name "File View"`: Names the output executable "File View".
-- `file_explorer.py`: The main script to package.
+## Layout
 
-After running the command, the executable will be created in the `dist` folder as `File View.exe` (on Windows) or `File View` (on other platforms).
+```
+main.go                     window, title bar, screen router
+screens.go                  home / folder screens, watcher, yaml save
+profiles.go                 profiles screen, editor dialog, apply dialog
+internal/model/             file_groups.yaml read/write (format-compatible)
+internal/profile/           rules, matcher, store, apply engine
+resources/icon.png          app icon
+```
 
-## Notes
+## License
 
-- The grouping information is saved in a file named `file_groups.yaml` within the selected folder.
-- If the YAML file is missing or malformed, the application will create a new one with all files in the default group.
-- If the asset icons are missing, the application will use fallback system icons.
-- The application watches the selected folder for changes and updates the file list accordingly.
+Same as the original project.

@@ -1,0 +1,138 @@
+package main
+
+import (
+	"context"
+	"log"
+	"path/filepath"
+
+	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"fileview/internal/model"
+	"fileview/internal/profile"
+)
+
+func main() {
+	mygo.App.SetName("File View")
+	app := newApp()
+	mygo.App.WhenReady(func() {
+		mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
+			{Role: mygo.RoleAppMenu},
+			{Role: mygo.RoleEditMenu},
+			{Role: mygo.RoleWindowMenu},
+		}))
+		mygo.NewWindow(mygo.WindowOptions{
+			Title:    "File View",
+			Width:    720,
+			Height:   560,
+			MinWidth: 600,
+			MinHeight: 400,
+			StateKey: "main",
+			Content:  ui.View(app.view),
+		})
+	})
+	if err := mygo.App.Run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// app is the application state: the loaded folder, its entries, and the
+// profile store.
+type app struct {
+	store   *profile.Store
+	folder  string
+	entries *ui.Signal[[]model.Entry]
+	// screen is "home", "folder" or "profiles".
+	screen *ui.Signal[string]
+	// editing is the profile being edited, nil when none.
+	editing *ui.Signal[*profile.Profile]
+	// editingOrigin is the store name of the profile being edited, "" for new.
+	editingOrigin string
+	// applying is the apply dialog's state, nil when closed.
+	applying *ui.Signal[*applyState]
+	applyMsg *ui.Signal[string]
+	// watch cancels the folder watcher.
+	watch context.CancelFunc
+}
+
+func newApp() *app {
+	store, err := profile.Load(profile.DefaultPath())
+	if err != nil {
+		log.Printf("profiles: %v", err)
+	}
+	return &app{
+		store:   store,
+		entries: ui.NewSignalFunc([]model.Entry{}, entriesEqual),
+		screen:  ui.NewSignal("home"),
+		editing: ui.NewSignal[*profile.Profile](nil),
+		applying: ui.NewSignal[*applyState](nil),
+		applyMsg: ui.NewSignal(""),
+	}
+}
+
+var (
+	page      = s.Of(s.Direction(s.Vertical), s.Width(s.Fill), s.Height(s.Fill))
+	titleStyle = s.Of(s.FontSize(20), s.FontWeight(s.Bold))
+	muted     = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	toolbarBtn = s.Of(s.MinWidth(30), s.NoShrink(true))
+)
+
+// view is the window's root view: a custom title bar drawn under the
+// system window controls, and the screen switch below it.
+func (a *app) view() {
+	ui.Shortcut(ui.Cmd, ui.KeyK, func() { a.addHeader() })
+	ui.Shortcut(ui.Cmd, ui.KeyBackspace, func() { a.goHome() })
+	ui.Column().Style(page).Children(func() {
+		c := ui.Current()
+		bar := c.TitleBar()
+		ui.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
+			b := bar.Get()
+			return s.Of(s.Height(maxF(b.Height, 40)), s.Padding(0, b.Right+12, 0, b.Left+12), s.Align(s.Center), s.Gap(8))
+		})).Children(func() {
+			ui.Show(func() bool { return a.screen.Get() != "home" }, func() {
+				ui.Button("Back").Tooltip("Back to folder picker (Ctrl+Backspace)").Style(toolbarBtn).OnClick(func() { a.goHome() })
+			}, nil)
+			ui.Text(func() string {
+				switch a.screen.Get() {
+				case "folder":
+					if a.folder == "" {
+						return "File View"
+					}
+					return filepath.Base(a.folder)
+				case "profiles":
+					return "Profiles"
+				default:
+					return "File View"
+				}
+			}).Style(titleStyle)
+		})
+		// Body switches between screens.
+		ui.Show(func() bool { return a.screen.Get() == "home" }, func() { a.homeScreen() }, nil)
+		ui.Show(func() bool { return a.screen.Get() == "folder" }, func() { a.folderScreen() }, nil)
+		ui.Show(func() bool { return a.screen.Get() == "profiles" }, func() { a.profilesScreen() }, nil)
+		// Overlays.
+		a.profileEditor()
+		a.applyDialog()
+	})
+}
+
+func maxF(a, b float32) float32 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// entriesEqual compares entry slices for the entries signal.
+func entriesEqual(a, b []model.Entry) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}

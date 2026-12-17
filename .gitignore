@@ -1,31 +1,24 @@
-# Virtual environment
-venv/
-
-# Python cache files
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
-
-# IDE-specific files
-.vscode/
-.idea/
-
-# Distribution and packaging
+# Build output
 build/
+build-*/
 dist/
-*.egg-info/
 
-# Operating system files
+# Local dev app
+.mygo/
+
+# Frontend (none for native UI, but keep guarded)
+node_modules/
+
+# Go
+*.test
+*.out
+
+# OS files
 .DS_Store
 Thumbs.db
 
-# Log files
+# Logs
 *.log
 
-# Spec files
-*.spec
-
-# Local configuration files (uncomment and adjust as needed)
-#.env
-#config.local.yaml
+# Portable app data written beside the exe
+profiles.json

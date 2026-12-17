@@ -1,0 +1,202 @@
+package model
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+
+	"gopkg.in/yaml.v3"
+)
+
+// GroupsFile is the name of the YAML file stored in each organized folder.
+const GroupsFile = "file_groups.yaml"
+
+// Section is one titled group of files.
+type Section struct {
+	Header string   `yaml:"header"`
+	Files  []string `yaml:"files"`
+}
+
+// FileGroups is the on-disk format of file_groups.yaml. Keys are "default"
+// (files before the first section) and numeric string section ids.
+type FileGroups struct {
+	Groups map[string]*Section `yaml:"file_groups"`
+}
+
+// Entry is a flat, ordered item of the folder view: either a section
+// header or a file belonging to the section above it.
+type Entry struct {
+	IsHeader bool
+	Header   string // section title (headers only)
+	File     string // file name (files only)
+}
+
+// Read loads file_groups.yaml from dir. If missing, it lists the
+// folder's files and returns a default (ungrouped) layout without
+// writing anything yet.
+func Read(dir string) ([]Entry, error) {
+	b, err := os.ReadFile(filepath.Join(dir, GroupsFile))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return scanDefault(dir)
+		}
+		return nil, err
+	}
+	var fg FileGroups
+	if err := yaml.Unmarshal(b, &fg); err != nil {
+		return nil, fmt.Errorf("%s: %w", GroupsFile, err)
+	}
+	return fg.Entries(), nil
+}
+
+// Entries flattens the map into the ordered view. The "default" group
+// (files before the first section) comes first, then sections in numeric
+// key order.
+func (fg *FileGroups) Entries() []Entry {
+	keys := make([]string, 0, len(fg.Groups))
+	for k := range fg.Groups {
+		if k == "default" {
+			continue
+		}
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool { return sectionLess(keys[i], keys[j]) })
+
+	var entries []Entry
+	if d := fg.Groups["default"]; d != nil {
+		for _, f := range d.Files {
+			entries = append(entries, Entry{File: f})
+		}
+	}
+	for _, k := range keys {
+		s := fg.Groups[k]
+		if s == nil {
+			continue
+		}
+		entries = append(entries, Entry{IsHeader: true, Header: s.Header})
+		for _, f := range s.Files {
+			entries = append(entries, Entry{File: f})
+		}
+	}
+	return entries
+}
+
+func sectionLess(a, b string) bool {
+	var na, nb int
+	if _, err := fmt.Sscanf(a, "%d", &na); err != nil {
+		return false
+	}
+	if _, err := fmt.Sscanf(b, "%d", &nb); err != nil {
+		return true
+	}
+	return na < nb
+}
+
+// Write serializes entries back to file_groups.yaml in dir, with the
+// same key layout the original app and PowerShell scripts produced.
+func Write(dir string, entries []Entry) error {
+	fg := FileFromEntries(entries)
+	b, err := fg.Marshal()
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, GroupsFile), b, 0o644)
+}
+
+// FileFromEntries rebuilds the FileGroups map from a flat, ordered view.
+func FileFromEntries(entries []Entry) FileGroups {
+	fg := FileGroups{Groups: map[string]*Section{}}
+	var (
+		cur *Section
+		n   int
+	)
+	for _, e := range entries {
+		if e.IsHeader {
+			n++
+			cur = &Section{Header: e.Header, Files: []string{}}
+			fg.Groups[fmt.Sprintf("%d", n)] = cur
+		} else {
+			if cur == nil {
+				d := fg.Groups["default"]
+				if d == nil {
+					d = &Section{Header: "", Files: []string{}}
+					fg.Groups["default"] = d
+				}
+				d.Files = append(d.Files, e.File)
+			} else {
+				cur.Files = append(cur.Files, e.File)
+			}
+		}
+	}
+	return fg
+}
+
+// scanDefault lists files (not the yaml itself) for an unorganized folder.
+func scanDefault(dir string) ([]Entry, error) {
+	des, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var entries []Entry
+	for _, de := range des {
+		if de.IsDir() || de.Name() == GroupsFile {
+			continue
+		}
+		entries = append(entries, Entry{File: de.Name()})
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].File < entries[j].File })
+	return entries, nil
+}
+
+// Reconcile adjusts entries to match the folder's current files: drops
+// entries for files no longer on disk and appends new files to the
+// default group.
+func Reconcile(entries []Entry, dir string) []Entry {
+	present := map[string]bool{}
+	des, err := os.ReadDir(dir)
+	if err != nil {
+		return entries
+	}
+	var names []string
+	for _, de := range des {
+		if de.IsDir() || de.Name() == GroupsFile {
+			continue
+		}
+		present[de.Name()] = true
+		names = append(names, de.Name())
+	}
+	known := map[string]bool{}
+	out := entries[:0]
+	for _, e := range entries {
+		if !e.IsHeader {
+			if !present[e.File] {
+				continue
+			}
+			known[e.File] = true
+		}
+		out = append(out, e)
+	}
+	sort.Strings(names)
+	// New files go to the default group: before the first header.
+	var firstHeader int
+	for i, e := range out {
+		if e.IsHeader {
+			firstHeader = i
+			break
+		}
+	}
+	if firstHeader == 0 && len(out) > 0 && !out[0].IsHeader {
+		firstHeader = len(out)
+	}
+	insert := make([]Entry, 0, len(names))
+	for _, n := range names {
+		if !known[n] {
+			insert = append(insert, Entry{File: n})
+		}
+	}
+	if len(insert) > 0 {
+		out = append(out[:firstHeader], append(insert, out[firstHeader:]...)...)
+	}
+	return out
+}

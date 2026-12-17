@@ -1,0 +1,352 @@
+package main
+
+import (
+	"context"
+	"log"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"fileview/internal/model"
+)
+
+// ---------- Home screen ----------
+
+var (
+	dropZone    = s.Of(s.Grow(1), s.Margin(24), s.Radius(12), s.BorderWidth(2), s.BorderColor(s.Palette.Border), s.Align(s.Center), s.Justify(s.Center), s.Gap(12))
+	dropZoneHot = s.Of(dropZone, s.BorderColor(s.Palette.Accent), s.Background(s.Palette.Surface))
+	recentRow   = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Padding(6, 8), s.Radius(6), s.Width(s.Fill))
+)
+
+func (a *app) homeScreen() {
+	ui.Column().Style(s.Grow(1), s.Padding(24, 32)).Children(func() {
+		over := ui.NewSignal(false)
+		ui.Column().
+			Style(s.Dynamic(func() s.Attr {
+				if over.Get() {
+					return dropZoneHot
+				}
+				return dropZone
+			})).
+			OnFileDragOver(over.Set).
+			OnFileDrop(func(files []string) {
+				if len(files) == 1 {
+					if fi, err := os.Stat(files[0]); err == nil && fi.IsDir() {
+						a.openFolder(files[0])
+					}
+				}
+			}).
+			Children(func() {
+				ui.Text("Drop a folder here").Style(s.FontSize(22), s.FontWeight(s.Bold))
+				ui.Text("or").Style(muted)
+				ui.PrimaryButton("Select Folder…").OnClick(func() { a.pickFolder() })
+				ui.Show(func() bool { return len(a.store.Profiles) > 0 }, func() {
+					ui.Button("Manage Profiles…").OnClick(func() { a.screen.Set("profiles") })
+				}, nil)
+			})
+		// Recent folders
+		ui.Show(func() bool { return len(a.store.Recents) > 0 }, func() {
+			ui.Text("Recent folders").Style(s.Of(muted, s.FontWeight(s.Bold), s.Padding(12, 0, 0, 0)))
+			ui.List(func() []string { return a.store.Recents }, func(r string) string { return r }, func(r string, _ ui.ListRow) {
+				ui.Row().Style(recentRow).Children(func() {
+					ui.Text(r).Style(s.Grow(1), s.NoWrap(true))
+					ui.Button("Open").OnClick(func() { a.openFolder(r) })
+				})
+			}).Label("Recent folders").Style(s.Grow(1), s.Margin(12, 0, 0, 0))
+		}, nil)
+	})
+}
+
+// pickFolder opens the system folder picker.
+func (a *app) pickFolder() {
+	c := ui.Current()
+	parent := mygo.CurrentWindow()
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:   parent,
+			Title:    "Select Folder",
+			Directory: true,
+		})
+		if err != nil || len(paths) == 0 || paths[0] == "" {
+			return
+		}
+		c.After(0, func() { a.openFolder(paths[0]) })
+	}()
+}
+
+// openFolder loads dir and switches to the folder screen.
+func (a *app) openFolder(dir string) {
+	if a.watch != nil {
+		a.watch()
+		a.watch = nil
+	}
+	a.folder = dir
+	entries, err := model.Read(dir)
+	if err != nil {
+		log.Printf("read %s: %v", dir, err)
+		entries = nil
+	}
+	a.entries.Set(entries)
+	a.store.AddRecent(dir)
+	a.saveStore()
+	a.screen.Set("folder")
+	a.startWatcher()
+}
+
+// goHome resets the folder state and returns to home.
+func (a *app) goHome() {
+	if a.watch != nil {
+		a.watch()
+		a.watch = nil
+	}
+	a.folder = ""
+	a.entries.Set(nil)
+	a.screen.Set("home")
+}
+
+// startWatcher watches a.folder for file changes and reconciles.
+func (a *app) startWatcher() {
+	if a.folder == "" {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.watch = cancel
+	w, err := mygo.WatchFiles(ctx, a.folder, mygo.FileWatchOptions{})
+	if err != nil {
+		log.Printf("watch %s: %v", a.folder, err)
+		return
+	}
+	c := ui.Current()
+	go func() {
+		defer w.Close()
+		for {
+			events, err := w.Next(ctx)
+			if err != nil {
+				return
+			}
+			_ = events
+			// Reconcile on the main thread.
+			c.After(0, func() {
+				if a.folder == "" {
+					return
+				}
+				entries := model.Reconcile(a.entries.Peek(), a.folder)
+				a.entries.Set(entries)
+				a.save()
+			})
+		}
+	}()
+}
+
+// save writes file_groups.yaml for the current folder.
+func (a *app) save() {
+	if a.folder == "" {
+		return
+	}
+	if err := model.Write(a.folder, a.entries.Peek()); err != nil {
+		log.Printf("write: %v", err)
+	}
+}
+
+// saveStore persists the profile store.
+func (a *app) saveStore() {
+	if err := a.store.Save(); err != nil {
+		log.Printf("store: %v", err)
+	}
+}
+
+// ---------- Folder screen ----------
+
+var (
+	headerRow = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Padding(10, 8, 4, 8))
+	fileRow   = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Padding(3, 8, 3, 8))
+)
+
+func (a *app) folderScreen() {
+	ui.Column().Style(s.Grow(1), s.Padding(16, 20)).Children(func() {
+		// Toolbar row: add section + apply profile + open profiles
+		ui.Row().Style(s.Gap(8), s.Margin(0, 0, 12, 0)).Children(func() {
+			ui.PrimaryButton("Add Section").Tooltip("Add a section header (Ctrl+K)").OnClick(func() { a.addHeader() })
+			ui.Button("Apply Profile…").OnClick(func() { a.openApplyDialog() })
+			ui.Button("Profiles…").OnClick(func() { a.screen.Set("profiles") })
+		})
+		// The list, or the empty state.
+		ui.Show(func() bool { return len(a.entries.Get()) == 0 }, func() {
+			ui.Text(func() string {
+				if hasSubdirs(a.folder) {
+					return "No file in this folder\nsubfolders are hidden by design"
+				}
+				return "No files in this folder"
+			}).Style(s.Of(muted, s.FontSize(14))).Label("Empty folder")
+		}, func() {
+			a.entriesList()
+		})
+	})
+}
+
+// entriesList renders the entries with drag reorder, inline header rename,
+// and double-click open.
+func (a *app) entriesList() {
+	ui.List(a.entries, func(e model.Entry) string {
+		if e.IsHeader {
+			return "h:" + strconvI(headerOrdinal(a.entries.Peek(), e)) + ":" + e.Header
+		}
+		return "f:" + e.File
+	}, func(e model.Entry, r ui.ListRow) {
+		if e.IsHeader {
+			a.headerRowView(e)
+		} else {
+			a.fileRowView(e)
+		}
+	}).RowStyle(s.Direction(s.Horizontal)).OnActivate(func(e model.Entry) {
+		if !e.IsHeader {
+			mygo.Shell.OpenPath(filepath.Join(a.folder, e.File))
+		}
+	}).Reorder(func(rows []int, to int) {
+		entries := a.entries.Peek()
+		if to > len(entries) {
+			to = len(entries)
+		}
+		a.entries.Set(ui.MoveItems(entries, rows, to))
+		a.save()
+	}).Label("Files").Style(s.Grow(1))
+}
+
+// headerRowView renders a section header with inline rename and delete.
+func (a *app) headerRowView(e model.Entry) {
+	title := ui.NewSignal(e.Header)
+	ui.Row().Style(headerRow).Children(func() {
+		ui.EditableText(title).Style(s.FontSize(16), s.FontWeight(s.Bold))
+		ui.Button("×").Tooltip("Delete section (files move to the previous section)").Style(toolbarBtn).OnClick(func() {
+			a.deleteHeader(e)
+		})
+	})
+	ui.Watch(title.Get, func(new, old string) {
+		if old == "" || new == "" || old == new {
+			return
+		}
+		a.renameHeader(e, new)
+	})
+}
+
+// fileRowView renders a file entry with an extension badge.
+func (a *app) fileRowView(e model.Entry) {
+	ui.Row().Style(fileRow).Children(func() {
+		ui.Text(e.File).Style(s.Grow(1), s.NoWrap(true))
+		ui.Text(extOf(e.File)).Style(s.Of(muted, s.FontSize(10), s.Padding(2, 6), s.Radius(4), s.Background(s.Palette.Surface)))
+	})
+}
+
+func extOf(name string) string {
+	ext := strings.ToLower(filepath.Ext(name))
+	ext = strings.TrimPrefix(ext, ".")
+	if len(ext) > 4 {
+		ext = ext[:4]
+	}
+	if ext == "" {
+		ext = "file"
+	}
+	return ext
+}
+
+func strconvI(i int) string {
+	return strconv.Itoa(i)
+}
+
+// addHeader inserts a new section header at the end.
+func (a *app) addHeader() {
+	if a.screen.Get() != "folder" {
+		return
+	}
+	entries := append(slices.Clone(a.entries.Peek()), model.Entry{IsHeader: true, Header: "New Header"})
+	a.entries.Set(entries)
+	a.save()
+}
+
+// renameHeader updates the header text in entries.
+func (a *app) renameHeader(e model.Entry, new string) {
+	entries := slices.Clone(a.entries.Peek())
+	for i := range entries {
+		if entries[i].IsHeader && entries[i].Header == e.Header {
+			entries[i].Header = new
+			break
+		}
+	}
+	a.entries.Set(entries)
+	a.save()
+}
+
+// deleteHeader removes the section and merges its files into the previous
+// section (or the default group when none).
+func (a *app) deleteHeader(e model.Entry) {
+	entries := a.entries.Peek()
+	var h int
+	for h = 0; h < len(entries); h++ {
+		if entries[h].IsHeader && entries[h].Header == e.Header {
+			break
+		}
+	}
+	if h >= len(entries) {
+		return
+	}
+	// Find the section extent: header plus its files.
+	end := h + 1
+	for end < len(entries) && !entries[end].IsHeader {
+		end++
+	}
+	files := slices.Clone(entries[h+1 : end])
+	// Target: after the previous header, else the very top (default group).
+	target := 0
+	for j := h - 1; j >= 0; j-- {
+		if entries[j].IsHeader {
+			target = j + 1
+			break
+		}
+	}
+	var out []model.Entry
+	out = append(out, entries[:h]...)
+	out = append(out, entries[end:]...)
+	for _, f := range files {
+		out = slices.Insert(out, target, f)
+		target++
+	}
+	a.entries.Set(out)
+	a.save()
+}
+
+// hasSubdirs reports whether dir has subdirectories.
+func hasSubdirs(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	des, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, de := range des {
+		if de.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+// headerOrdinal finds the 1-based ordinal of a header in entries.
+func headerOrdinal(entries []model.Entry, e model.Entry) int {
+	n := 0
+	for _, x := range entries {
+		if x.IsHeader {
+			n++
+			if x.Header == e.Header {
+				return n
+			}
+		}
+	}
+	return n
+}
