@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -94,6 +95,7 @@ func (a *app) openFolder(dir string) {
 		log.Printf("read %s: %v", dir, err)
 		entries = nil
 	}
+	a.selectedRow.Set(0)
 	a.entries.Set(entries)
 	a.store.AddRecent(dir)
 	a.saveStore()
@@ -108,6 +110,7 @@ func (a *app) goHome() {
 		a.watch = nil
 	}
 	a.folder.Set("")
+	a.selectedRow.Set(0)
 	a.entries.Set(nil)
 	a.screen.Set("home")
 }
@@ -145,6 +148,9 @@ func (a *app) startWatcher() {
 				}
 				entries := model.Reconcile(a.entries.Peek(), a.folder.Get())
 				a.entries.Set(entries)
+				if selected := a.selectedRow.Peek(); selected != 0 && entryIndexByID(entries, selected) < 0 {
+					a.selectedRow.Set(0)
+				}
 				a.save()
 			})
 		}
@@ -199,25 +205,30 @@ func (a *app) folderScreen() {
 	})
 }
 
-// entriesList renders the entries with drag reorder, inline header rename,
-// and double-click open.
+// entriesList renders the entries with drag reorder, selection, inline
+// header rename, and double-click open.
 func (a *app) entriesList() {
-	ui.List(a.entries, func(e model.Entry) string {
+	list := ui.List(a.entries, func(e model.Entry) int {
+		// IDs are unique and survive renaming and reordering, so equal
+		// section titles never share a row.
+		return e.ID
+	}, func(e model.Entry, _ ui.ListRow) {
 		if e.IsHeader {
-			return "h:" + strconvI(headerOrdinal(a.entries.Peek(), e)) + ":" + e.Header
-		}
-		return "f:" + e.File
-	}, func(e model.Entry, r ui.ListRow) {
-		if e.IsHeader {
-			a.headerRowView(e, r)
+			a.headerRowView(e)
 		} else {
 			a.fileRowView(e)
 		}
-	}).RowStyle(s.Of(s.Direction(s.Horizontal), s.Radius(6), s.Hover(s.Background(s.Palette.SurfaceHover)))).OnActivate(func(e model.Entry) {
-		if !e.IsHeader {
+	}).RowStyle(s.Of(s.Direction(s.Horizontal), s.Radius(6), s.Hover(s.Background(s.Palette.SurfaceHover)))).
+		Select(a.selectedRow).
+		OnActivate(func(e model.Entry) {
+			if e.IsHeader {
+				// Start editing after the double-click event finishes, so the
+				// input keeps the focus instead of the list taking it back.
+				a.editHeaderSoon(e.ID)
+				return
+			}
 			mygo.Shell.OpenPath(filepath.Join(a.folder.Get(), e.File))
-		}
-	}).Reorder(func(rows []int, to int) {
+		}).Reorder(func(rows []int, to int) {
 		entries := a.entries.Peek()
 		if to > len(entries) {
 			to = len(entries)
@@ -225,6 +236,7 @@ func (a *app) entriesList() {
 		a.entries.Set(ui.MoveItems(entries, rows, to))
 		a.save()
 	}).Label("Files").Style(s.Grow(1))
+	a.entriesListEl = list
 }
 
 // deletePill is the cross icon in a pill, shown at the row's right.
@@ -238,11 +250,9 @@ var deletePill = s.Of(
 
 // headerRowView renders a section header with inline rename and a pill
 // delete button that shows on hover at the row's right edge.
-func (a *app) headerRowView(e model.Entry, r ui.ListRow) {
+func (a *app) headerRowView(e model.Entry) {
 	title := ui.NewSignal(e.Header)
 	hover := ui.NewSignal(false)
-	// Handlers run untracked: read the row's index at action time.
-	at := func() int { return ui.Untrack(r.Index) }
 	ui.Row().Style(headerRow).OnHover(hover.Set).Children(func() {
 		ui.EditableText(title).Style(s.FontSize(16), s.FontWeight(s.Bold), s.Grow(1))
 		// The cross shows only while hovered; it keeps its place so the
@@ -254,16 +264,26 @@ func (a *app) headerRowView(e model.Entry, r ui.ListRow) {
 			return s.Opacity(0)
 		})
 		ui.Button("").Label("Delete section (files move to the previous section)").Tooltip("Delete section").Style(s.Of(deletePill, vis)).OnClick(func() {
-			a.deleteHeaderAt(at())
+			a.deleteHeaderByID(e.ID)
 		}).Children(func() {
 			ui.Icon(icX)
 		})
 	})
-	ui.Watch(title.Get, func(new, old string) {
-		if old == "" || new == "" || old == new {
+	ui.Watch(title.Get, func(newTitle, _ string) {
+		current := a.entryByID(e.ID)
+		if current == nil || !current.IsHeader {
 			return
 		}
-		a.renameHeaderAt(at(), new)
+		name := strings.TrimSpace(newTitle)
+		if name == "" || name == current.Header {
+			// An empty title, or one that changed only in whitespace, keeps
+			// the stored title and shows it again.
+			if title.Peek() != current.Header {
+				title.Set(current.Header)
+			}
+			return
+		}
+		a.renameHeaderByID(e.ID, name)
 	})
 }
 
@@ -288,36 +308,122 @@ func extOf(name string) string {
 	return ext
 }
 
-func strconvI(i int) string {
-	return strconv.Itoa(i)
+// entryIndexByID returns the index of the entry with the given ID, or -1.
+func entryIndexByID(entries []model.Entry, id int) int {
+	for i := range entries {
+		if entries[i].ID == id {
+			return i
+		}
+	}
+	return -1
 }
 
-// addHeader inserts a new section header at the end.
+// entryByID returns a copy of the entry with the given ID, or nil.
+func (a *app) entryByID(id int) *model.Entry {
+	entries := a.entries.Peek()
+	i := entryIndexByID(entries, id)
+	if i < 0 {
+		return nil
+	}
+	e := entries[i]
+	return &e
+}
+
+// nextSectionTitle returns a default title not used by any current section.
+func nextSectionTitle(entries []model.Entry) string {
+	taken := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		if e.IsHeader {
+			taken[e.Header] = true
+		}
+	}
+	const base = "New Section"
+	if !taken[base] {
+		return base
+	}
+	for n := 2; ; n++ {
+		candidate := base + " " + strconv.Itoa(n)
+		if !taken[candidate] {
+			return candidate
+		}
+	}
+}
+
+// addHeader appends a new section, reveals and selects it, and opens its
+// title for editing.
 func (a *app) addHeader() {
 	if a.screen.Get() != "folder" {
 		return
 	}
-	entries := append(slices.Clone(a.entries.Peek()), model.Entry{IsHeader: true, Header: "New Header"})
+	entries := a.entries.Peek()
+	header := model.Entry{ID: model.NextEntryID(), IsHeader: true, Header: nextSectionTitle(entries)}
+	entries = append(slices.Clone(entries), header)
 	a.entries.Set(entries)
+	a.selectedRow.Set(header.ID)
 	a.save()
+	a.editHeaderSoon(header.ID)
 }
 
-// renameHeaderAt updates the header text of the section row at index i.
-func (a *app) renameHeaderAt(i int, new string) {
-	entries := slices.Clone(a.entries.Peek())
-	if i < 0 || i >= len(entries) || !entries[i].IsHeader {
+// editHeaderSoon scrolls the new header into view and starts its inline
+// editor once the list has mounted the row. If the row is already visible,
+// editing starts at once.
+func (a *app) editHeaderSoon(id int) {
+	c := a.uiCtx
+	if c == nil {
 		return
 	}
-	entries[i].Header = new
+	var retry func(attempts int)
+	retry = func(attempts int) {
+		c.After(16*time.Millisecond, func() {
+			if a.screen.Peek() != "folder" || a.selectedRow.Peek() != id {
+				return
+			}
+			list := a.entriesListEl
+			if list == nil {
+				return
+			}
+			if list.EditChosen() {
+				return
+			}
+			if attempts > 0 {
+				retry(attempts - 1)
+			}
+		})
+	}
+	c.After(0, func() {
+		if a.screen.Peek() != "folder" || a.selectedRow.Peek() != id {
+			return
+		}
+		if a.entriesListEl != nil && a.entriesListEl.EditChosen() {
+			return
+		}
+		idx := entryIndexByID(a.entries.Peek(), id)
+		if idx < 0 || a.entriesListEl == nil {
+			return
+		}
+		a.entriesListEl.ScrollTo(idx, s.End)
+		retry(20)
+	})
+}
+
+// renameHeaderByID updates the title of the section with the given ID.
+func (a *app) renameHeaderByID(id int, title string) {
+	entries := slices.Clone(a.entries.Peek())
+	i := entryIndexByID(entries, id)
+	if i < 0 || !entries[i].IsHeader {
+		return
+	}
+	entries[i].Header = title
 	a.entries.Set(entries)
 	a.save()
 }
 
-// deleteHeaderAt removes the section at index i and merges its files into
-// the previous section (or the default group when none).
-func (a *app) deleteHeaderAt(i int) {
+// deleteHeaderByID removes the section with the given ID and merges its
+// files into the previous section (or the default group when none).
+func (a *app) deleteHeaderByID(id int) {
 	entries := a.entries.Peek()
-	if i < 0 || i >= len(entries) || !entries[i].IsHeader {
+	i := entryIndexByID(entries, id)
+	if i < 0 || !entries[i].IsHeader {
 		return
 	}
 	// Find the section extent: header plus its files.
@@ -336,6 +442,9 @@ func (a *app) deleteHeaderAt(i int) {
 	}
 	out := slices.Concat(entries[:i], entries[end:])
 	a.entries.Set(slices.Insert(out, target, files...))
+	if a.selectedRow.Peek() == id {
+		a.selectedRow.Set(0)
+	}
 	a.save()
 }
 
@@ -354,18 +463,4 @@ func hasSubdirs(dir string) bool {
 		}
 	}
 	return false
-}
-
-// headerOrdinal finds the 1-based ordinal of a header in entries.
-func headerOrdinal(entries []model.Entry, e model.Entry) int {
-	n := 0
-	for _, x := range entries {
-		if x.IsHeader {
-			n++
-			if x.Header == e.Header {
-				return n
-			}
-		}
-	}
-	return n
 }

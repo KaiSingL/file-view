@@ -85,6 +85,10 @@ type app struct {
 	store   *profile.Store
 	folder  *ui.Signal[string]
 	entries *ui.Signal[[]model.Entry]
+	// selectedRow is the ID of the chosen entry in the folder list, 0 for none.
+	selectedRow *ui.Signal[int]
+	// entriesListEl is the current folder list, used to start inline edits.
+	entriesListEl *ui.ListElement[model.Entry, int]
 	// screen is "home", "folder" or "profiles".
 	screen *ui.Signal[string]
 	// editing is the profile being edited, nil when none.
@@ -132,12 +136,13 @@ func newApp() *app {
 		log.Printf("profiles: %v", err)
 	}
 	return &app{
-		store:    store,
-		folder:   ui.NewSignal(""),
-		entries:  ui.NewSignalFunc([]model.Entry{}, entriesEqual),
-		screen:   ui.NewSignal("home"),
-		editing:  ui.NewSignal[*profile.Profile](nil),
-		applying: ui.NewSignal[*applyState](nil),
+		store:       store,
+		folder:      ui.NewSignal(""),
+		entries:     ui.NewSignalFunc([]model.Entry{}, entriesEqual),
+		selectedRow: ui.NewSignal(0),
+		screen:      ui.NewSignal("home"),
+		editing:     ui.NewSignal[*profile.Profile](nil),
+		applying:    ui.NewSignal[*applyState](nil),
 	}
 }
 

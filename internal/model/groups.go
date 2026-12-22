@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync/atomic"
 
 	"gopkg.in/yaml.v3"
 )
@@ -27,9 +28,38 @@ type FileGroups struct {
 // Entry is a flat, ordered item of the folder view: either a section
 // header or a file belonging to the section above it.
 type Entry struct {
+	ID       int // in-memory row identity; never written to disk
 	IsHeader bool
 	Header   string // section title (headers only)
 	File     string // file name (files only)
+}
+
+var entryIDSeq atomic.Int64
+
+// NextEntryID returns an ID unique within this process for an in-memory entry.
+func NextEntryID() int { return int(entryIDSeq.Add(1)) }
+
+// normalizeEntries gives every entry a unique identity and keeps only the
+// first reference to each file, so the list can never show a file twice.
+func normalizeEntries(entries []Entry) []Entry {
+	out := make([]Entry, 0, len(entries))
+	seenFiles := make(map[string]bool, len(entries))
+	seenIDs := make(map[int]bool, len(entries))
+	for _, e := range entries {
+		// Sections may share titles; their IDs keep them distinct.
+		if !e.IsHeader {
+			if e.File == "" || seenFiles[e.File] {
+				continue
+			}
+			seenFiles[e.File] = true
+		}
+		if e.ID == 0 || seenIDs[e.ID] {
+			e.ID = NextEntryID()
+		}
+		seenIDs[e.ID] = true
+		out = append(out, e)
+	}
+	return out
 }
 
 // Read loads file_groups.yaml from dir. If missing, it lists the
@@ -39,7 +69,11 @@ func Read(dir string) ([]Entry, error) {
 	b, err := os.ReadFile(filepath.Join(dir, GroupsFile))
 	if err != nil {
 		if os.IsNotExist(err) {
-			return scanDefault(dir)
+			entries, err := scanDefault(dir)
+			if err != nil {
+				return nil, err
+			}
+			return normalizeEntries(entries), nil
 		}
 		return nil, err
 	}
@@ -47,7 +81,7 @@ func Read(dir string) ([]Entry, error) {
 	if err := yaml.Unmarshal(b, &fg); err != nil {
 		return nil, fmt.Errorf("%s: %w", GroupsFile, err)
 	}
-	return fg.Entries(), nil
+	return normalizeEntries(fg.Entries()), nil
 }
 
 // Entries flattens the map into the ordered view. The "default" group
@@ -105,11 +139,13 @@ func Write(dir string, entries []Entry) error {
 }
 
 // FileFromEntries rebuilds the FileGroups map from a flat, ordered view.
+// A file is written at most once, in its first section.
 func FileFromEntries(entries []Entry) FileGroups {
 	fg := FileGroups{Groups: map[string]*Section{}}
 	var (
-		cur *Section
-		n   int
+		cur  *Section
+		n    int
+		seen = make(map[string]bool, len(entries))
 	)
 	for _, e := range entries {
 		if e.IsHeader {
@@ -117,6 +153,10 @@ func FileFromEntries(entries []Entry) FileGroups {
 			cur = &Section{Header: e.Header, Files: []string{}}
 			fg.Groups[fmt.Sprintf("%d", n)] = cur
 		} else {
+			if e.File == "" || seen[e.File] {
+				continue
+			}
+			seen[e.File] = true
 			if cur == nil {
 				d := fg.Groups["default"]
 				if d == nil {
@@ -150,8 +190,9 @@ func scanDefault(dir string) ([]Entry, error) {
 }
 
 // Reconcile adjusts entries to match the folder's current files: drops
-// entries for files no longer on disk and appends new files to the
-// default group.
+// entries for files no longer on disk, removes duplicate file references,
+// and inserts new files into the default group. Existing entry IDs are
+// preserved; new files get fresh IDs.
 func Reconcile(entries []Entry, dir string) []Entry {
 	present := map[string]bool{}
 	des, err := os.ReadDir(dir)
@@ -166,37 +207,49 @@ func Reconcile(entries []Entry, dir string) []Entry {
 		present[de.Name()] = true
 		names = append(names, de.Name())
 	}
-	known := map[string]bool{}
-	out := entries[:0]
+	sort.Strings(names)
+
+	known := make(map[string]bool, len(entries))
+	seenIDs := make(map[int]bool, len(entries))
+	out := make([]Entry, 0, len(entries))
 	for _, e := range entries {
-		if !e.IsHeader {
-			if !present[e.File] {
+		if e.IsHeader {
+			if e.ID == 0 || seenIDs[e.ID] {
+				e.ID = NextEntryID()
+			}
+		} else {
+			if !present[e.File] || known[e.File] {
 				continue
 			}
 			known[e.File] = true
+			if e.ID == 0 || seenIDs[e.ID] {
+				e.ID = NextEntryID()
+			}
 		}
+		seenIDs[e.ID] = true
 		out = append(out, e)
 	}
-	sort.Strings(names)
-	// New files go to the default group: before the first header.
-	var firstHeader int
-	for i, e := range out {
-		if e.IsHeader {
-			firstHeader = i
-			break
-		}
-	}
-	if firstHeader == 0 && len(out) > 0 && !out[0].IsHeader {
-		firstHeader = len(out)
-	}
+
 	insert := make([]Entry, 0, len(names))
 	for _, n := range names {
 		if !known[n] {
-			insert = append(insert, Entry{File: n})
+			insert = append(insert, Entry{ID: NextEntryID(), File: n})
 		}
 	}
 	if len(insert) > 0 {
-		out = append(out[:firstHeader], append(insert, out[firstHeader:]...)...)
+		// New files go to the default group: before the first header.
+		firstHeader := len(out)
+		for i, e := range out {
+			if e.IsHeader {
+				firstHeader = i
+				break
+			}
+		}
+		merged := make([]Entry, 0, len(out)+len(insert))
+		merged = append(merged, out[:firstHeader]...)
+		merged = append(merged, insert...)
+		merged = append(merged, out[firstHeader:]...)
+		out = merged
 	}
 	return out
 }

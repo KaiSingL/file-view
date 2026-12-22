@@ -35,9 +35,24 @@ func TestRoundTrip(t *testing.T) {
 		t.Fatalf("got %d entries, want %d", len(got), len(entries))
 	}
 	for i := range entries {
-		if got[i] != entries[i] {
+		if got[i].IsHeader != entries[i].IsHeader || got[i].Header != entries[i].Header || got[i].File != entries[i].File {
 			t.Errorf("entry %d: got %+v want %+v", i, got[i], entries[i])
 		}
+	}
+	assertUniqueIDs(t, got)
+}
+
+func assertUniqueIDs(t *testing.T, entries []Entry) {
+	t.Helper()
+	seen := map[int]bool{}
+	for i, e := range entries {
+		if e.ID == 0 {
+			t.Errorf("entry %d has no ID: %+v", i, e)
+		}
+		if seen[e.ID] {
+			t.Errorf("entry %d repeats ID %d: %+v", i, e.ID, entries)
+		}
+		seen[e.ID] = true
 	}
 }
 
@@ -62,10 +77,11 @@ func TestReadPScriptFormat(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 	for i := range want {
-		if got[i] != want[i] {
+		if got[i].IsHeader != want[i].IsHeader || got[i].Header != want[i].Header || got[i].File != want[i].File {
 			t.Errorf("entry %d: got %+v want %+v", i, got[i], want[i])
 		}
 	}
+	assertUniqueIDs(t, got)
 }
 
 func TestReadMissingYamlListsFiles(t *testing.T) {
@@ -83,10 +99,11 @@ func TestReadMissingYamlListsFiles(t *testing.T) {
 func TestReconcile(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "keep.txt", "gone.txt")
+	headerID, keepID := NextEntryID(), NextEntryID()
 	entries := []Entry{
-		{IsHeader: true, Header: "H"},
+		{ID: headerID, IsHeader: true, Header: "H"},
 		{File: "gone.txt"},
-		{File: "keep.txt"},
+		{ID: keepID, File: "keep.txt"},
 	}
 	os.Remove(filepath.Join(dir, "gone.txt"))
 	write(t, dir, "new.txt")
@@ -96,5 +113,102 @@ func TestReconcile(t *testing.T) {
 	}
 	if got[0].File != "new.txt" || got[1].Header != "H" || got[2].File != "keep.txt" {
 		t.Errorf("got %+v", got)
+	}
+	if got[1].ID != headerID || got[2].ID != keepID {
+		t.Errorf("existing IDs changed: got %+v", got)
+	}
+	assertUniqueIDs(t, got)
+}
+
+func TestReadKeepsEqualTitlesAsDistinctRows(t *testing.T) {
+	yml := "file_groups:\n  '1':\n    header: Notes\n    files:\n    - a.txt\n  '2':\n    header: Notes\n    files:\n    - b.txt\n"
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, GroupsFile), []byte(yml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var headers []Entry
+	for _, e := range got {
+		if e.IsHeader {
+			headers = append(headers, e)
+		}
+	}
+	if len(headers) != 2 || headers[0].Header != "Notes" || headers[1].Header != "Notes" {
+		t.Fatalf("headers = %+v", headers)
+	}
+	if headers[0].ID == headers[1].ID {
+		t.Fatalf("equal titles share ID %d", headers[0].ID)
+	}
+	assertUniqueIDs(t, got)
+}
+
+func TestReadRemovesDuplicateFiles(t *testing.T) {
+	yml := "file_groups:\n  default:\n    header: ''\n    files:\n    - once.txt\n    - shared.txt\n  '1':\n    header: H\n    files:\n    - shared.txt\n    - twice.txt\n    - twice.txt\n"
+	dir := t.TempDir()
+	for _, f := range []string{"once.txt", "shared.txt", "twice.txt"} {
+		write(t, dir, f)
+	}
+	if err := os.WriteFile(filepath.Join(dir, GroupsFile), []byte(yml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files []string
+	for _, e := range got {
+		if !e.IsHeader {
+			files = append(files, e.File)
+		}
+	}
+	want := []string{"once.txt", "shared.txt", "twice.txt"}
+	if len(files) != len(want) {
+		t.Fatalf("files = %v, want %v", files, want)
+	}
+	for i := range want {
+		if files[i] != want[i] {
+			t.Errorf("file %d = %q, want %q", i, files[i], want[i])
+		}
+	}
+	assertUniqueIDs(t, got)
+}
+
+func TestReconcileRemovesDuplicateFiles(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "a.txt", "b.txt")
+	entries := []Entry{
+		{ID: NextEntryID(), IsHeader: true, Header: "One"},
+		{ID: NextEntryID(), File: "a.txt"},
+		{ID: NextEntryID(), IsHeader: true, Header: "Two"},
+		{ID: NextEntryID(), File: "a.txt"},
+		{ID: NextEntryID(), File: "b.txt"},
+	}
+	got := Reconcile(entries, dir)
+	if len(got) != 4 {
+		t.Fatalf("got %+v", got)
+	}
+	if got[1].File != "a.txt" || got[2].Header != "Two" || got[3].File != "b.txt" {
+		t.Errorf("got %+v", got)
+	}
+	assertUniqueIDs(t, got)
+}
+
+func TestWriteDropsDuplicateFiles(t *testing.T) {
+	entries := []Entry{
+		{IsHeader: true, Header: "One"},
+		{File: "a.txt"},
+		{IsHeader: true, Header: "Two"},
+		{File: "a.txt"},
+		{File: "b.txt"},
+	}
+	fg := FileFromEntries(entries)
+	if got := fg.Groups["1"].Files; len(got) != 1 || got[0] != "a.txt" {
+		t.Errorf("section 1 files = %v", got)
+	}
+	if got := fg.Groups["2"].Files; len(got) != 1 || got[0] != "b.txt" {
+		t.Errorf("section 2 files = %v", got)
 	}
 }
