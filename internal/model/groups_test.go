@@ -196,6 +196,29 @@ func TestReconcileRemovesDuplicateFiles(t *testing.T) {
 	assertUniqueIDs(t, got)
 }
 
+func TestReconcileKeepsNestedSectionFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "Archive"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "root.txt", filepath.Join("Archive", "nested.txt"))
+	headerID, fileID := NextEntryID(), NextEntryID()
+	entries := []Entry{
+		{ID: headerID, IsHeader: true, Header: "Archive"},
+		{ID: fileID, File: "Archive/nested.txt"},
+	}
+	got := Reconcile(entries, dir)
+	if len(got) != 3 {
+		t.Fatalf("got %+v", got)
+	}
+	// The new root file goes to the default group before the first header;
+	// the nested file stays under its folder's section with the same ID.
+	if got[0].File != "root.txt" || got[1].Header != "Archive" || got[1].ID != headerID || got[2].File != "Archive/nested.txt" || got[2].ID != fileID {
+		t.Errorf("got %+v", got)
+	}
+	assertUniqueIDs(t, got)
+}
+
 func TestWriteDropsDuplicateFiles(t *testing.T) {
 	entries := []Entry{
 		{IsHeader: true, Header: "One"},

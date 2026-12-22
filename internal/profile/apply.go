@@ -1,20 +1,12 @@
 package profile
 
 import (
-	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 
 	"fileview/internal/model"
-)
-
-// ApplyScope selects which folders a profile is applied to.
-type ApplyScope int
-
-const (
-	ScopeThisFolder ApplyScope = iota
-	ScopeFolderAndSubfolders
 )
 
 // ApplyResult reports what one application did.
@@ -25,71 +17,85 @@ type ApplyResult struct {
 	Err      error
 }
 
-// Apply writes file_groups.yaml for dir per the profile's rules: every
-// file in the folder is grouped under the first matching rule's section;
-// files matching no rule go to the default (untitled) group. Existing
-// file_groups.yaml in the folder is overwritten.
+// Apply writes file_groups.yaml for dir per the profile's rules: files
+// directly in dir are grouped under the first matching rule's section,
+// and each immediate subfolder becomes a section named after it holding
+// its files as relative paths. Files matching no rule stay in the default
+// (untitled) group. Existing file_groups.yaml in dir is overwritten.
 func Apply(p *Profile, dir string) (ApplyResult, error) {
-	files, err := listFiles(dir)
+	result, err := p.PreviewFolder(dir)
 	if err != nil {
 		return ApplyResult{Dir: dir, Err: err}, err
 	}
-	sections, unmatched := p.Preview(files)
-	entries := entriesFrom(sections, unmatched)
+	entries := entriesFrom(result.Sections, result.Unmatched)
 	if err := model.Write(dir, entries); err != nil {
 		return ApplyResult{Dir: dir, Err: err}, err
 	}
-	n := 0
-	for _, s := range sections {
-		n += len(s.Files)
-	}
-	return ApplyResult{Dir: dir, Sections: len(sections), Files: n}, nil
+	return ApplyResult{Dir: dir, Sections: len(result.Sections), Files: result.Grouped()}, nil
 }
 
-// ApplyRecursive applies p to dir and each of its direct subfolders,
-// returning per-folder results. Subfolders that already have a
-// file_groups.yaml are skipped only when skipExisting is true.
-func ApplyRecursive(p *Profile, dir string, skipExisting bool) []ApplyResult {
-	results := []ApplyResult{}
-	dirs := []string{dir}
-	des, err := os.ReadDir(dir)
-	if err == nil {
-		for _, de := range des {
-			if de.IsDir() {
-				dirs = append(dirs, filepath.Join(dir, de.Name()))
-			}
-		}
+// PreviewFolder previews applying p to dir without writing anything:
+// direct files follow the profile rules, and every non-empty immediate
+// subfolder is appended as a section named after the folder. Files below
+// a subfolder are listed by their slash-separated path relative to dir.
+func (p *Profile) PreviewFolder(dir string) (Result, error) {
+	rootFiles, subfolders, err := folderContents(dir)
+	if err != nil {
+		return Result{}, err
 	}
-	for _, d := range dirs {
-		if skipExisting && d != dir && hasGroupsFile(d) {
-			continue
-		}
-		res, _ := Apply(p, d)
-		results = append(results, res)
-	}
-	return results
+	sections, unmatched := p.Preview(rootFiles)
+	sections = append(sections, subfolders...)
+	return Result{Sections: sections, Unmatched: unmatched}, nil
 }
 
-func hasGroupsFile(dir string) bool {
-	_, err := os.Stat(filepath.Join(dir, model.GroupsFile))
-	return err == nil
-}
-
-// listFiles returns the names of files in dir (not the yaml itself).
-func listFiles(dir string) ([]string, error) {
+// folderContents returns the direct files of dir and one section for
+// each immediate subfolder that contains files.
+func folderContents(dir string) (rootFiles []string, subfolders []Section, err error) {
 	des, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var files []string
 	for _, de := range des {
-		if de.IsDir() || de.Name() == model.GroupsFile {
+		name := de.Name()
+		if de.IsDir() {
+			files, err := filesWithin(dir, filepath.Join(dir, name))
+			if err != nil {
+				return nil, nil, err
+			}
+			if len(files) > 0 {
+				subfolders = append(subfolders, Section{Header: name, Files: files})
+			}
 			continue
 		}
-		files = append(files, de.Name())
+		if name == model.GroupsFile {
+			continue
+		}
+		rootFiles = append(rootFiles, name)
 	}
+	slices.Sort(rootFiles)
+	return rootFiles, subfolders, nil
+}
+
+// filesWithin lists every file below start as a slash-separated path
+// relative to root. Groups files written by older versions are skipped.
+func filesWithin(root, start string) ([]string, error) {
+	var files []string
+	err := filepath.WalkDir(start, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || d.Name() == model.GroupsFile {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		files = append(files, filepath.ToSlash(rel))
+		return nil
+	})
 	slices.Sort(files)
-	return files, nil
+	return files, err
 }
 
 // entriesFrom turns sections plus unmatched files into the flat model
@@ -107,5 +113,3 @@ func entriesFrom(sections []Section, unmatched []string) []model.Entry {
 	}
 	return entries
 }
-
-var _ = fmt.Sprintf // guard

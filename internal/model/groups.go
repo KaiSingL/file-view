@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -48,6 +49,7 @@ func normalizeEntries(entries []Entry) []Entry {
 	for _, e := range entries {
 		// Sections may share titles; their IDs keep them distinct.
 		if !e.IsHeader {
+			e.File = filepath.ToSlash(e.File)
 			if e.File == "" || seenFiles[e.File] {
 				continue
 			}
@@ -153,19 +155,20 @@ func FileFromEntries(entries []Entry) FileGroups {
 			cur = &Section{Header: e.Header, Files: []string{}}
 			fg.Groups[fmt.Sprintf("%d", n)] = cur
 		} else {
-			if e.File == "" || seen[e.File] {
+			name := filepath.ToSlash(e.File)
+			if name == "" || seen[name] {
 				continue
 			}
-			seen[e.File] = true
+			seen[name] = true
 			if cur == nil {
 				d := fg.Groups["default"]
 				if d == nil {
 					d = &Section{Header: "", Files: []string{}}
 					fg.Groups["default"] = d
 				}
-				d.Files = append(d.Files, e.File)
+				d.Files = append(d.Files, name)
 			} else {
-				cur.Files = append(cur.Files, e.File)
+				cur.Files = append(cur.Files, name)
 			}
 		}
 	}
@@ -195,17 +198,25 @@ func scanDefault(dir string) ([]Entry, error) {
 // preserved; new files get fresh IDs.
 func Reconcile(entries []Entry, dir string) []Entry {
 	present := map[string]bool{}
-	des, err := os.ReadDir(dir)
+	var names []string
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || d.Name() == GroupsFile {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		name := filepath.ToSlash(rel)
+		present[name] = true
+		names = append(names, name)
+		return nil
+	})
 	if err != nil {
 		return entries
-	}
-	var names []string
-	for _, de := range des {
-		if de.IsDir() || de.Name() == GroupsFile {
-			continue
-		}
-		present[de.Name()] = true
-		names = append(names, de.Name())
 	}
 	sort.Strings(names)
 
@@ -218,6 +229,7 @@ func Reconcile(entries []Entry, dir string) []Entry {
 				e.ID = NextEntryID()
 			}
 		} else {
+			e.File = filepath.ToSlash(e.File)
 			if !present[e.File] || known[e.File] {
 				continue
 			}

@@ -51,13 +51,8 @@ func main() {
 			}
 		} else if *screen == "apply" {
 			if app.folder.Get() != "" && len(app.store.Profiles) > 0 {
-				st := &applyState{profileName: app.store.Profiles[0].Name, previewed: true}
-				if p := app.currentProfile(st); p != nil {
-					files, _ := listFilesOf(app.folder.Get())
-					r := p.PreviewResult(files)
-					st.preview = &r
-				}
-				app.applying.Set(st)
+				name := app.store.Profiles[0].Name
+				app.applying.Set(&applyState{profileName: name, preview: app.applyPreview(name)})
 			}
 		} else if *screen != "" {
 			app.screen.Set(*screen)
@@ -85,10 +80,14 @@ type app struct {
 	store   *profile.Store
 	folder  *ui.Signal[string]
 	entries *ui.Signal[[]model.Entry]
-	// selectedRow is the ID of the chosen entry in the folder list, 0 for none.
-	selectedRow *ui.Signal[int]
+	// selected is the set of chosen entry IDs in the folder list.
+	selected *ui.Set[int]
 	// entriesListEl is the current folder list, used to start inline edits.
 	entriesListEl *ui.ListElement[model.Entry, int]
+	// editingHeader is the ID of the section whose title is being edited, 0 for none.
+	editingHeader *ui.Signal[int]
+	// headerDraft holds the title typed while a section is edited.
+	headerDraft *ui.Signal[string]
 	// screen is "home", "folder" or "profiles".
 	screen *ui.Signal[string]
 	// editing is the profile being edited, nil when none.
@@ -136,13 +135,15 @@ func newApp() *app {
 		log.Printf("profiles: %v", err)
 	}
 	return &app{
-		store:       store,
-		folder:      ui.NewSignal(""),
-		entries:     ui.NewSignalFunc([]model.Entry{}, entriesEqual),
-		selectedRow: ui.NewSignal(0),
-		screen:      ui.NewSignal("home"),
-		editing:     ui.NewSignal[*profile.Profile](nil),
-		applying:    ui.NewSignal[*applyState](nil),
+		store:         store,
+		folder:        ui.NewSignal(""),
+		entries:       ui.NewSignalFunc([]model.Entry{}, entriesEqual),
+		selected:      ui.NewSet[int](),
+		editingHeader: ui.NewSignal(0),
+		headerDraft:   ui.NewSignal(""),
+		screen:        ui.NewSignal("home"),
+		editing:       ui.NewSignal[*profile.Profile](nil),
+		applying:      ui.NewSignal[*applyState](nil),
 	}
 }
 
@@ -181,7 +182,6 @@ func (a *app) view() {
 	a.uiCtx = ui.Current()
 	c := a.uiCtx
 	c.SetThemes(themed(false), themed(true))
-	ui.Shortcut(ui.Cmd, ui.KeyK, func() { a.addHeader() })
 	ui.Shortcut(ui.Cmd, ui.KeyBackspace, func() { a.goHome() })
 	ui.Column().Style(page).Children(func() {
 		c := ui.Current()
@@ -209,7 +209,7 @@ func (a *app) view() {
 			// Pushes the profiles button to the right end of the bar.
 			ui.Box().Style(s.Grow(1))
 			ui.Show(func() bool { return a.screen.Get() != "profiles" }, func() {
-				iconBtnPlain(icSparkles, "Manage Profiles", func() { a.showScreen("profiles") })
+				iconBtnPlain(icCards, "Manage Profiles", func() { a.showScreen("profiles") })
 			}, nil)
 		})
 		// Body switches between screens.

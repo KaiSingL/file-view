@@ -1,12 +1,10 @@
 package main
 
 import (
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 
-	"fileview/internal/model"
 	"fileview/internal/profile"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -86,7 +84,7 @@ var ghostBtn = s.Of(plainBtn, s.Gap(6), s.Align(s.Center))
 // iconBtnPlain is an icon-only borderless button.
 func iconBtnPlain(ic *ui.SVG, label string, run func()) ui.Element {
 	return ui.Button("").Label(label).Tooltip(label).Style(s.Of(plainBtn, toolbarBtn)).OnClick(run).Children(func() {
-		ui.Icon(ic)
+		ui.Icon(ic).Style(s.Width(18), s.Height(18))
 	})
 }
 
@@ -233,7 +231,8 @@ func (a *app) openApplyDialog() {
 	if len(a.store.Profiles) == 0 {
 		return
 	}
-	a.applying.Set(&applyState{profileName: a.store.Profiles[0].Name})
+	name := a.store.Profiles[0].Name
+	a.applying.Set(&applyState{profileName: name, preview: a.applyPreview(name)})
 }
 
 // applyProfileAt opens the apply dialog with the profile at index i chosen.
@@ -241,21 +240,33 @@ func (a *app) applyProfileAt(i int) {
 	if i < 0 || i >= len(a.store.Profiles) || a.folder.Get() == "" {
 		return
 	}
-	a.applying.Set(&applyState{profileName: a.store.Profiles[i].Name})
+	name := a.store.Profiles[i].Name
+	a.applying.Set(&applyState{profileName: name, preview: a.applyPreview(name)})
+}
+
+// applyPreview computes what applying the named profile to the open folder
+// would do right now.
+func (a *app) applyPreview(name string) *profile.Result {
+	p := a.currentProfile(&applyState{profileName: name})
+	if p == nil || a.folder.Get() == "" {
+		return nil
+	}
+	r, err := p.PreviewFolder(a.folder.Get())
+	if err != nil {
+		return nil
+	}
+	return &r
 }
 
 // applyState is the apply dialog's state.
 type applyState struct {
 	profileName string
-	recursive   bool
-	// previewed opens the dialog with this preview already shown.
-	previewed bool
-	preview   *profile.Result
+	preview     *profile.Result
 }
 
 func (a *app) applyDialog() {
 	ui.DialogFor(a.applying, func(st *applyState, panel ui.Element) {
-		panel.Style(s.Width(480), s.Padding(24))
+		panel.Style(s.Width(480), s.MaxHeight(s.Percent(100)), s.MinHeight(0), s.Padding(24))
 		ui.Text("Apply Profile").Style(s.FontSize(18), s.FontWeight(s.Bold))
 		ui.Text(func() string { return "to " + a.folder.Get() }).Style(muted)
 		ui.Text("Profile").Style(s.FontWeight(s.Bold))
@@ -268,36 +279,26 @@ func (a *app) applyDialog() {
 		}
 		chosen := ui.NewSignal(st.profileName)
 		ui.Select(chosen, names()).Label("Profile")
-		scope := ui.NewSignal(false)
-		ui.Checkbox(scope, "Include subfolders")
-		// The preview: nil until Preview runs; replaced on each Preview.
-		// Opened with st.previewed shows st.preview straight away.
-		var init *profile.Result
-		if st.previewed {
-			init = st.preview
-		}
-		result := ui.NewSignalFunc[*profile.Result](init, func(a, b *profile.Result) bool { return a == b })
+		ui.Text("Files here follow the profile rules. Each subfolder becomes its own section.").Style(muted)
+		// The preview is computed as the dialog opens and follows the chosen
+		// profile, so there is no separate Preview action.
+		result := ui.NewSignalFunc[*profile.Result](st.preview, func(a, b *profile.Result) bool { return a == b })
+		ui.Watch(chosen.Get, func(name, prev string) {
+			if prev == "" {
+				return
+			}
+			result.Set(a.applyPreview(name))
+		})
 		ui.Show(func() bool { return result.Get() != nil }, func() {
 			a.previewPanel(result)
 		}, nil)
 		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Margin(0, 12, 0, 0)).Children(func() {
-			ui.Button("").Label("Preview").Tooltip("Preview").Style(ghostBtn).OnClick(func() {
-				st.profileName = chosen.Get()
-				if p := a.currentProfile(st); p != nil {
-					files, _ := listFilesOf(a.folder.Get())
-					result.Set(ptrOf(p.PreviewResult(files)))
-				}
-			}).Children(func() {
-				ui.Icon(icList)
-				ui.Text("Preview").Style(s.NoWrap(true))
-			})
 			ui.Button("").Label("Cancel").Tooltip("Cancel").Style(ghostBtn).OnClick(func() { a.applying.Set(nil) }).Children(func() {
 				ui.Icon(icX)
 				ui.Text("Cancel").Style(s.NoWrap(true))
 			})
 			ui.PrimaryButton("").Label("Apply").OnClick(func() {
 				st.profileName = chosen.Get()
-				st.recursive = scope.Get()
 				a.doApply(st)
 			}).Children(func() {
 				ui.Icon(icWand)
@@ -310,53 +311,52 @@ func (a *app) applyDialog() {
 // previewPanel renders the preview result in a scrollable container:
 // each section as a titled group of file names, then the ungrouped files.
 func (a *app) previewPanel(result *ui.Signal[*profile.Result]) {
-	ui.Column().Style(s.Of(
+	ui.ScrollView().Style(s.Of(
+		s.Width(s.Fill),
+		s.MaxHeight(340),
+		s.MinHeight(80),
+		s.Shrink(1),
 		s.Margin(0, 0, 12, 0),
-		s.Height(260),
 		s.Radius(8),
 		s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border),
 		s.Background(s.Palette.Surface),
-		s.Padding(10, 12),
-		s.Gap(8),
 	)).Children(func() {
-		r := result.Peek()
-		ui.Text(func() string {
-			if r == nil {
-				return ""
-			}
-			msg := strconv.Itoa(len(r.Sections)) + " sections, " + strconv.Itoa(r.Grouped()) + " files grouped"
-			if len(r.Unmatched) > 0 {
-				msg += "; " + strconv.Itoa(len(r.Unmatched)) + " ungrouped"
-			}
-			return msg
-		}).Style(muted)
-		ui.Show(func() bool { return r != nil && len(r.Sections) > 0 }, func() {
-			ui.List(func() []profile.Section {
-				if r := result.Get(); r != nil {
-					return r.Sections
+		ui.Column().Style(s.Padding(10, 12), s.Gap(8), s.Width(s.Fill)).Children(func() {
+			r := result.Peek()
+			ui.Text(func() string {
+				if r == nil {
+					return ""
 				}
-				return nil
-			}, func(sec profile.Section) string { return sec.Header }, func(sec profile.Section, _ ui.ListRow) {
-				ui.Column().Style(s.Gap(2)).Children(func() {
-					ui.Text(sec.Header).Style(s.FontWeight(s.Bold))
-					for _, f := range sec.Files {
-						ui.Text(f).Style(s.Of(muted, s.Padding(0, 0, 0, 12)))
+				msg := strconv.Itoa(len(r.Sections)) + " sections, " + strconv.Itoa(r.Grouped()) + " files grouped"
+				if len(r.Unmatched) > 0 {
+					msg += "; " + strconv.Itoa(len(r.Unmatched)) + " ungrouped"
+				}
+				return msg
+			}).Style(muted)
+			ui.Show(func() bool { return r != nil && len(r.Sections) > 0 }, func() {
+				ui.List(func() []profile.Section {
+					if r := result.Get(); r != nil {
+						return r.Sections
 					}
-				})
-			}).Label("Preview sections")
-		}, nil)
-		ui.Show(func() bool { return r != nil && len(r.Unmatched) > 0 }, func() {
-			ui.Text("Ungrouped").Style(s.Of(muted, s.FontWeight(s.Bold)))
-			for _, f := range r.Unmatched {
-				ui.Text(f).Style(s.Of(muted, s.Padding(0, 0, 0, 12)))
-			}
-		}, nil)
+					return nil
+				}, func(sec profile.Section) string { return sec.Header }, func(sec profile.Section, _ ui.ListRow) {
+					ui.Column().Style(s.Gap(2)).Children(func() {
+						ui.Text(sec.Header).Style(s.FontWeight(s.Bold))
+						for _, f := range sec.Files {
+							ui.Text(f).Style(s.Of(muted, s.Padding(0, 0, 0, 12)))
+						}
+					})
+				}).Label("Preview sections")
+			}, nil)
+			ui.Show(func() bool { return r != nil && len(r.Unmatched) > 0 }, func() {
+				ui.Text("Ungrouped").Style(s.Of(muted, s.FontWeight(s.Bold)))
+				for _, f := range r.Unmatched {
+					ui.Text(f).Style(s.Of(muted, s.Padding(0, 0, 0, 12)))
+				}
+			}, nil)
+		})
 	})
-}
-
-func ptrOf(r profile.Result) *profile.Result {
-	return &r
 }
 
 // currentProfile returns the profile selected in the apply dialog.
@@ -376,34 +376,12 @@ func (a *app) doApply(st *applyState) {
 		return
 	}
 	folder := a.folder.Get()
-	recursive := st.recursive
 	c := a.uiCtx
 	go func() {
-		if recursive {
-			profile.ApplyRecursive(p, folder, false)
-		} else {
-			profile.Apply(p, folder)
-		}
+		_, _ = profile.Apply(p, folder)
 		c.After(0, func() {
 			a.openFolder(folder)
 			a.applying.Set(nil)
 		})
 	}()
-}
-
-// listFilesOf lists file names in dir for preview.
-func listFilesOf(dir string) ([]string, error) {
-	des, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	var files []string
-	for _, de := range des {
-		if de.IsDir() || de.Name() == model.GroupsFile {
-			continue
-		}
-		files = append(files, de.Name())
-	}
-	slices.Sort(files)
-	return files, nil
 }

@@ -78,8 +78,8 @@ func TestAddSectionOpensEditorAndKeepsEqualTitles(t *testing.T) {
 	if len(headers) != 1 || headers[0].Header != "Agenda" {
 		t.Fatalf("after typing: headers = %+v", headers)
 	}
-	if a.selectedRow.Peek() != headers[0].ID {
-		t.Errorf("new header is not selected: selected %d, header %d", a.selectedRow.Peek(), headers[0].ID)
+	if a.selected.PeekLen() != 1 || !a.selected.PeekHas(headers[0].ID) {
+		t.Errorf("new header is not the only selected row: %v, header %d", a.selected.PeekKeys(), headers[0].ID)
 	}
 
 	// A second section can have the same title; the rows stay distinct.
@@ -154,8 +154,8 @@ func TestRenameHeaderByF2DoubleClickAndSameTitle(t *testing.T) {
 	tt.ClickCount(p, 1)
 	tt.ClickCount(p, 2)
 	tt.Advance(100 * time.Millisecond)
-	if a.selectedRow.Peek() != original[1].ID {
-		t.Fatalf("double click selected %d, want %d", a.selectedRow.Peek(), original[1].ID)
+	if !a.selected.PeekHas(original[1].ID) {
+		t.Fatalf("double click selected %v, want %d", a.selected.PeekKeys(), original[1].ID)
 	}
 	if active, _ := tt.TextInputActive(); !active {
 		t.Fatalf("double click did not activate the title input")

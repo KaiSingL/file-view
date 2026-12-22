@@ -137,28 +137,80 @@ func contains(s, sub string) bool {
 	return false
 }
 
-func TestApplyRecursive(t *testing.T) {
+func TestApplyTreatsSubfoldersAsSections(t *testing.T) {
 	root := t.TempDir()
-	sub := filepath.Join(root, "subfolder")
-	if err := os.Mkdir(sub, 0o755); err != nil {
+	sub := filepath.Join(root, "Archive")
+	nested := filepath.Join(sub, "2024")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{filepath.Join(root, "a_agenda.docx"), filepath.Join(sub, "b_minutes.txt"), filepath.Join(sub, "plain.doc")} {
+	if err := os.Mkdir(filepath.Join(root, "Empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{
+		filepath.Join(root, "a_agenda.docx"),
+		filepath.Join(root, "plain.doc"),
+		filepath.Join(sub, "b_minutes.txt"),
+		filepath.Join(nested, "c.txt"),
+	} {
 		if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	p := &Profile{Rules: []Rule{{Pattern: "*_agenda*", Header: "Agenda"}, {Pattern: "*minutes*", Header: "Minutes"}}}
-	results := ApplyRecursive(p, root, false)
-	if len(results) != 2 {
-		t.Fatalf("results = %+v", results)
+	p := &Profile{Rules: []Rule{
+		{Pattern: "*_agenda*", Header: "Agenda"},
+		{Pattern: "*minutes*", Header: "Minutes"},
+	}}
+
+	preview, err := p.PreviewFolder(root)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, r := range results {
-		if r.Err != nil {
-			t.Errorf("%s: %v", r.Dir, r.Err)
+	wantHeaders := []string{"Agenda", "Archive"}
+	if len(preview.Sections) != len(wantHeaders) {
+		t.Fatalf("preview sections = %+v", preview.Sections)
+	}
+	for i, h := range wantHeaders {
+		if preview.Sections[i].Header != h {
+			t.Errorf("preview section %d = %q, want %q", i, preview.Sections[i].Header, h)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(sub, "file_groups.yaml")); err != nil {
-		t.Error("subfolder yaml missing")
+	wantSub := []string{"Archive/2024/c.txt", "Archive/b_minutes.txt"}
+	if got := preview.Sections[1].Files; len(got) != len(wantSub) || got[0] != wantSub[0] || got[1] != wantSub[1] {
+		t.Errorf("subfolder files = %v, want %v", got, wantSub)
+	}
+	if len(preview.Unmatched) != 1 || preview.Unmatched[0] != "plain.doc" {
+		t.Errorf("unmatched = %v", preview.Unmatched)
+	}
+
+	res, err := Apply(p, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Sections != 2 || res.Files != 3 {
+		t.Errorf("res = %+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(sub, "file_groups.yaml")); err == nil {
+		t.Error("applying wrote a separate file_groups.yaml inside the subfolder")
+	}
+
+	b, err := os.ReadFile(filepath.Join(root, "file_groups.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(b)
+	for _, want := range []string{
+		"header: Agenda",
+		"- a_agenda.docx",
+		"header: Archive",
+		"- Archive/2024/c.txt",
+		"- Archive/b_minutes.txt",
+	} {
+		if !contains(got, want) {
+			t.Errorf("yaml missing %q\n got: %q", want, got)
+		}
+	}
+	if contains(got, "header: Minutes") {
+		t.Errorf("subfolder files were matched by rules instead of using the folder as a section: %q", got)
 	}
 }

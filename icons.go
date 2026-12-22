@@ -15,7 +15,7 @@ var iconFS embed.FS
 var (
 	icBack       = mustIcon("arrow-left.svg")
 	icPlus       = mustIcon("plus.svg")
-	icSparkles   = mustIcon("sparkles.svg")
+	icCards      = mustIcon("cards.svg")
 	icCopy       = mustIcon("copy.svg")
 	icPencil     = mustIcon("pencil.svg")
 	icX          = mustIcon("x.svg")
@@ -24,7 +24,6 @@ var (
 	icTrash      = mustIcon("trash.svg")
 	icFolder     = mustIcon("folder.svg")
 	icFolderOpen = mustIcon("folder-open.svg")
-	icList       = mustIcon("list.svg")
 )
 
 func mustIcon(name string) *ui.SVG {
