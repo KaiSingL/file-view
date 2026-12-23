@@ -2,7 +2,7 @@
   "name": "File View",
   "slug": "file-view",
   "identifier": "com.leonlau.fileview",
-  "version": "1.3.3",
+  "version": "1.3.4",
   "out": "build",
   "updates": {
     "publicKey": "ZPL8RMGNxnoppk5FjldraP07vpz0+bT8+6xhrzHB1vQ=",

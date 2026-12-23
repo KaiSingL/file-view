@@ -24,6 +24,9 @@ func Run() {
 	flag.Parse()
 	mygo.App.SetName(profile.AppName)
 	app := newApp()
+	// Start the signed update check before the window exists so checking and
+	// staging overlap app startup instead of waiting for the first frame.
+	app.startUpdateCheck()
 	mygo.App.WhenReady(func() {
 		mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
 			{Role: mygo.RoleAppMenu},
@@ -40,6 +43,13 @@ func Run() {
 			TitleBarStyle:  mygo.TitleBarHidden,
 			TitleBarHeight: 40,
 			Content:        ui.View(app.view),
+		})
+		// Relaunch hands foreground rights on before the quit sequence runs;
+		// hide the old window there so a restart does not linger on screen.
+		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+			if app.isRestarting() {
+				win.Hide()
+			}
 		})
 		if *folder != "" {
 			app.openFolder(*folder)
@@ -97,22 +107,28 @@ type app struct {
 	editingOrigin string
 	// applying is the apply dialog's state, nil when closed.
 	applying *ui.Signal[*applyState]
-	// availableUpdate is the signed MyGo update found at launch, nil for none.
+	// availableUpdate is the signed MyGo update staged at launch, nil for none.
 	availableUpdate *ui.Signal[*mygo.Update]
-	// updatePhase is updateIdle, updateDownloading or updateReady.
+	// updatePhase is the UI-facing updateIdle, updateDownloading, updateReady
+	// or updateRestarting state.
 	updatePhase *ui.Signal[int]
 	// updateOnce makes the launch check run at most once.
 	updateOnce sync.Once
+	// updateInfo is the updater's thread-safe truth; updatePhase mirrors it on
+	// the main thread.
+	updateMu   sync.Mutex
+	updateInfo updateInfo
 	// These hooks are replaceable in tests.
 	updatesEnabled func() bool
 	checkUpdate    func(context.Context) (*mygo.Update, error)
 	installUpdate  func(context.Context, *mygo.Update) error
-	relaunch       func()
+	relaunch       func(...string)
 	openPath       func(string) error
 	// watch cancels the folder watcher.
 	watch context.CancelFunc
-	// uiCtx is the window's ui context, captured when the view first runs;
-	// goroutines use it to hop back to the main thread.
+	// uiMu guards uiCtx, which the view sets and background update work only
+	// reads to schedule a main-thread refresh.
+	uiMu  sync.Mutex
 	uiCtx *ui.Context
 	// backStack is the trail of screens before the current one.
 	backStack []string
@@ -146,7 +162,15 @@ const (
 	updateIdle = iota
 	updateDownloading
 	updateReady
+	updateRestarting
 )
+
+// updateInfo is the updater's state shared between the background pipeline
+// and the UI thread.
+type updateInfo struct {
+	phase  int
+	update *mygo.Update
+}
 
 func newApp() *app {
 	store, err := profile.Load(profile.DefaultPath())
@@ -170,65 +194,122 @@ func newApp() *app {
 		installUpdate: func(ctx context.Context, up *mygo.Update) error {
 			return up.Install(ctx, nil)
 		},
-		relaunch: func() { mygo.App.Relaunch() },
+		relaunch: func(args ...string) { mygo.App.Relaunch(args...) },
 		openPath: mygo.Shell.OpenPath,
 	}
 }
 
-// startUpdateCheck asks MyGo's signed updater once per launch. A newer
-// version is downloaded and staged automatically; the update button appears
-// once it is ready to restart into.
+// startUpdateCheck asks MyGo's signed updater once per launch and, when a
+// newer version exists, downloads and stages it in the same background
+// pipeline. It does not wait for the window or the UI thread. The update
+// button appears once staging succeeds.
 func (a *app) startUpdateCheck() {
 	a.updateOnce.Do(func() {
-		if a.updatesEnabled == nil || !a.updatesEnabled() || a.checkUpdate == nil || a.uiCtx == nil {
+		if a.updatesEnabled == nil || !a.updatesEnabled() || a.checkUpdate == nil || a.installUpdate == nil {
 			return
 		}
-		check, c := a.checkUpdate, a.uiCtx
+		check, install := a.checkUpdate, a.installUpdate
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
 			up, err := check(ctx)
+			cancel()
 			if err != nil || up == nil {
 				return
 			}
-			c.After(0, func() {
-				a.availableUpdate.Set(up)
-				a.startUpdateInstall(up)
-			})
+			a.updateMu.Lock()
+			if a.updateInfo.phase != updateIdle {
+				a.updateMu.Unlock()
+				return
+			}
+			a.updateInfo.phase = updateDownloading
+			a.updateInfo.update = up
+			a.updateMu.Unlock()
+			a.notifyUpdate()
+
+			ctx, cancel = context.WithTimeout(context.Background(), 5*time.Minute)
+			err = install(ctx, up)
+			cancel()
+			a.updateMu.Lock()
+			if a.updateInfo.phase == updateDownloading {
+				if err != nil {
+					a.updateInfo.phase = updateIdle
+					a.updateInfo.update = nil
+				} else {
+					a.updateInfo.phase = updateReady
+					a.updateInfo.update = up
+				}
+			}
+			a.updateMu.Unlock()
+			a.notifyUpdate()
 		}()
 	})
 }
 
-// startUpdateInstall downloads and stages the update in the background.
-// Failures are silent and leave the app as it was; the next launch checks
-// again.
-func (a *app) startUpdateInstall(up *mygo.Update) {
-	if up == nil || a.updatePhase.Peek() != updateIdle || a.installUpdate == nil || a.uiCtx == nil {
-		return
+// notifyUpdate refreshes the UI signals on the main thread once the view
+// exists. Before that, the view reads the state itself when it first runs.
+func (a *app) notifyUpdate() {
+	a.uiMu.Lock()
+	c := a.uiCtx
+	a.uiMu.Unlock()
+	if c != nil {
+		c.After(0, a.refreshUpdateSignals)
 	}
-	a.updatePhase.Set(updateDownloading)
-	install, c := a.installUpdate, a.uiCtx
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		defer cancel()
-		err := install(ctx, up)
-		c.After(0, func() {
-			if err != nil {
-				a.availableUpdate.Set(nil)
-				a.updatePhase.Set(updateIdle)
-				return
-			}
-			a.updatePhase.Set(updateReady)
-		})
-	}()
 }
 
-// restartForUpdate relaunches into the staged version. The running app is
-// already replaced on disk; even without restarting, the next launch uses it.
-func (a *app) restartForUpdate() {
-	if a.updatePhase.Peek() == updateReady && a.relaunch != nil {
-		a.relaunch()
+// refreshUpdateSignals mirrors updateInfo into the reactive signals. Main
+// thread only.
+func (a *app) refreshUpdateSignals() {
+	a.updateMu.Lock()
+	phase, up := a.updateInfo.phase, a.updateInfo.update
+	a.updateMu.Unlock()
+	a.availableUpdate.Set(up)
+	a.updatePhase.Set(phase)
+}
+
+// restartArgs builds the launch arguments that put the upgraded process back
+// where the user was. Modals are intentionally not restored.
+func (a *app) restartArgs() []string {
+	screen := a.screen.Get()
+	folder := a.folder.Get()
+	switch screen {
+	case "folder":
+		if folder != "" {
+			return []string{"--folder", folder}
+		}
+	case "profiles":
+		if folder != "" {
+			return []string{"--folder", folder, "--screen", "profiles"}
+		}
+		return []string{"--screen", "profiles"}
 	}
+	return []string{"--screen", "home"}
+}
+
+// isRestarting reports whether an update restart is under way, so quit hooks
+// can hide the old window as soon as foreground rights have been handed on.
+func (a *app) isRestarting() bool {
+	a.updateMu.Lock()
+	defer a.updateMu.Unlock()
+	return a.updateInfo.phase == updateRestarting
+}
+
+// restartForUpdate switches to the restarting state once, then relaunches
+// into the staged version with the user's current location. The running app
+// is already replaced on disk; even without restarting, the next launch uses it.
+func (a *app) restartForUpdate() {
+	relaunch := a.relaunch
+	if relaunch == nil {
+		return
+	}
+	a.updateMu.Lock()
+	if a.updateInfo.phase != updateReady {
+		a.updateMu.Unlock()
+		return
+	}
+	a.updateInfo.phase = updateRestarting
+	a.updateMu.Unlock()
+	a.refreshUpdateSignals()
+	relaunch(a.restartArgs()...)
 }
 
 var (
@@ -275,9 +356,11 @@ func themed(dark bool) *ui.Theme {
 // view is the window's root view: a custom title bar drawn under the
 // system window controls, and the screen switch below it.
 func (a *app) view() {
-	a.uiCtx = ui.Current()
-	a.startUpdateCheck()
-	c := a.uiCtx
+	c := ui.Current()
+	a.uiMu.Lock()
+	a.uiCtx = c
+	a.uiMu.Unlock()
+	a.refreshUpdateSignals()
 	c.SetThemes(themed(false), themed(true))
 	ui.Shortcut(ui.Cmd, ui.KeyBackspace, func() { a.goHome() })
 	ui.Column().Style(page).Children(func() {
@@ -305,13 +388,25 @@ func (a *app) view() {
 			}).Style(titleStyle)
 			// Pushes the update and profiles buttons to the right end of the bar.
 			ui.Box().Style(s.Grow(1))
-			ui.Show(func() bool { return a.updatePhase.Get() == updateReady }, func() {
-				ui.Button("").Label("Restart to update").Tooltip(func() string {
+			ui.Show(func() bool {
+				p := a.updatePhase.Get()
+				return p == updateReady || p == updateRestarting
+			}, func() {
+				ui.Button("").Label(func() string {
+					if a.updatePhase.Get() == updateRestarting {
+						return "Restarting…"
+					}
+					return "Restart to update"
+				}).Tooltip(func() string {
+					if a.updatePhase.Get() == updateRestarting {
+						return "Restarting…"
+					}
 					if up := a.availableUpdate.Get(); up != nil {
 						return "Restart to update to " + up.Version
 					}
 					return "Restart to update"
-				}).Style(updateBtn).OnClick(func() { a.restartForUpdate() }).Children(func() {
+				}).Style(updateBtn).Disabled(func() bool { return a.updatePhase.Get() == updateRestarting }).
+					OnClick(func() { a.restartForUpdate() }).Children(func() {
 					ui.Icon(icUpdate).Style(s.Width(18), s.Height(18))
 				})
 			}, nil)

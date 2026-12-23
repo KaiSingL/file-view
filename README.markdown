@@ -15,7 +15,7 @@ File View is a portable file organizer built with [MyGo](https://mygo.run) (Go, 
 - **Apply Profile…**: preview the result (sections / grouped / ungrouped counts) and write `file_groups.yaml`. Files in the current folder follow the profile rules; each subfolder becomes its own section.
 - Manage profiles in-app: create, edit (reorder rules, add, delete), duplicate, delete. Profiles are seeded from the legacy RTPCS and VRMS scripts on first run.
 - Follows the system light/dark theme automatically.
-- Checks for signed updates once at launch, downloads and stages a newer version automatically, and shows a pale-purple restart icon when ready. Clicking it restarts directly into the update.
+- Checks for signed updates at launch in parallel with window startup, downloads and stages a newer version automatically, and shows a pale-purple restart icon when ready. Clicking it restarts directly into the update and returns to the same folder or screen.
 - Icons from [Kubai Icons](https://icons.kubai.design) (MIT) and [Lucide](https://lucide.dev) (ISC), embedded as SVG and drawn by MyGo — they follow the text color and theme automatically.
 
 ## Where data lives (portable)
