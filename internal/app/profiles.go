@@ -161,7 +161,7 @@ func (a *app) duplicateProfile(p profile.Profile) {
 
 func (a *app) profileEditor() {
 	ui.DialogFor(a.editing, func(p *profile.Profile, panel ui.Element) {
-		panel.Style(s.Width(560), s.Padding(24))
+		panel.Style(s.Width(560), s.MaxHeight(s.Percent(100)), s.MinHeight(0), s.Margin(28, 0, 0, 0), s.Padding(24))
 		name := ui.NewSignal(p.Name)
 		rules := ui.NewSignalFunc(p.Rules, func(a, b []profile.Rule) bool { return false })
 		ui.Text("Profile").Style(s.FontSize(18), s.FontWeight(s.Bold))
@@ -186,8 +186,8 @@ func (a *app) profileEditor() {
 			})
 		}).RowStyle(s.Direction(s.Horizontal)).Reorder(func(rows []int, to int) {
 			rules.Set(ui.MoveItems(rules.Peek(), rows, to))
-		}).Label("Rules").Style(s.Height(260), s.Grow(1))
-		ui.Button("").Label("Add Rule").OnClick(func() {
+		}).Label("Rules").Style(s.Grow(1), s.Shrink(1), s.MinHeight(40), s.MaxHeight(260))
+		ui.Button("").Label("Add Rule").Style(s.NoShrink(true)).OnClick(func() {
 			rules.Update(func(rs []profile.Rule) []profile.Rule {
 				return append(slices.Clone(rs), profile.Rule{})
 			})
@@ -195,7 +195,7 @@ func (a *app) profileEditor() {
 			ui.Icon(icPlus)
 			ui.Text("Add Rule").Style(s.NoWrap(true))
 		})
-		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Margin(0, 12, 0, 0)).Children(func() {
+		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Margin(0, 12, 0, 0), s.NoShrink(true)).Children(func() {
 			ui.Button("").Label("Cancel").Tooltip("Cancel").Style(ghostBtn).OnClick(func() { a.editing.Set(nil) }).Children(func() {
 				ui.Icon(icX)
 				ui.Text("Cancel").Style(s.NoWrap(true))
@@ -266,7 +266,7 @@ type applyState struct {
 
 func (a *app) applyDialog() {
 	ui.DialogFor(a.applying, func(st *applyState, panel ui.Element) {
-		panel.Style(s.Width(480), s.MaxHeight(s.Percent(100)), s.MinHeight(0), s.Padding(24))
+		panel.Style(s.Width(480), s.MaxHeight(s.Percent(100)), s.MinHeight(0), s.Margin(28, 0, 0, 0), s.Padding(24))
 		ui.Text("Apply Profile").Style(s.FontSize(18), s.FontWeight(s.Bold))
 		ui.Text(func() string { return "to " + a.folder.Get() }).Style(muted)
 		ui.Text("Profile").Style(s.FontWeight(s.Bold))
@@ -292,7 +292,7 @@ func (a *app) applyDialog() {
 		ui.Show(func() bool { return result.Get() != nil }, func() {
 			a.previewPanel(result)
 		}, nil)
-		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Margin(0, 12, 0, 0)).Children(func() {
+		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Margin(0, 12, 0, 0), s.NoShrink(true)).Children(func() {
 			ui.Button("").Label("Cancel").Tooltip("Cancel").Style(ghostBtn).OnClick(func() { a.applying.Set(nil) }).Children(func() {
 				ui.Icon(icX)
 				ui.Text("Cancel").Style(s.NoWrap(true))
