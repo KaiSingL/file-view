@@ -36,14 +36,15 @@ go test ./...         # model + profile engine tests
 ## Layout
 
 ```
-main.go                     window, custom title bar, screen router
-screens.go                  home / folder screens, watcher, yaml save
-profiles.go                 profiles screen, editor dialog, apply dialog
-icons.go                    embedded Kubai SVG icons
-assets/kubai/               icon SVGs (Kubai Icons, MIT)
-internal/model/             file_groups.yaml read/write (format-compatible)
-internal/profile/           rules, matcher, store, apply engine
-resources/icon.png          app icon
+main.go                        minimal entry point
+internal/app/                  window, screens, profiles, icons and UI tests
+internal/app/assets/           embedded SVG icons
+internal/model/                file_groups.yaml read/write (format-compatible)
+internal/profile/              rules, matcher, store, apply engine
+internal/profile/scripts/      legacy PowerShell profile scripts
+internal/update/               GitHub release check
+assets/                        app and folder icon assets
+resources/icon.png             app icon
 ```
 
 ## License

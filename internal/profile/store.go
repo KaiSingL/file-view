@@ -160,7 +160,7 @@ func foldEqual(a, b string) bool {
 }
 
 // seededProfiles returns the two built-in profiles taken from the
-// PowerShell scripts in profile/.
+// PowerShell scripts in internal/profile/scripts/.
 func seededProfiles() []Profile {
 	rtpcs := Profile{
 		Name: "RTPCS",
