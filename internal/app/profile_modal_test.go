@@ -20,9 +20,22 @@ func TestProfileEditorFitsShortWindow(t *testing.T) {
 		})
 	}
 	a.editProfile(p)
-	tt := ui.NewTester(func() { a.view() }, 600, 400)
+	tt := ui.NewTester(func() { a.view() }, 600, 500)
 	defer tt.Close()
 	tt.Frame()
+	before, ok := tt.Find("Profile")
+	if !ok {
+		t.Fatal("Profile title is not visible")
+	}
+	tt.Resize(600, 400)
+	tt.Frame()
+	after, ok := tt.Find("Profile")
+	if !ok {
+		t.Fatal("Profile title is not visible after resize")
+	}
+	if before.Y != after.Y {
+		t.Fatalf("modal moved when the window height changed: title Y %v -> %v", before.Y, after.Y)
+	}
 
 	if _, ok := tt.Find("Save"); !ok {
 		t.Fatal("Save is not visible at the minimum window height")

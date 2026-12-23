@@ -302,6 +302,12 @@ var (
 		s.Background(s.Hex("#ede9fe")), s.Hover(s.Background(s.Hex("#ddd6fe"))),
 		s.TextColor(s.Hex("#5b21b6")),
 	)
+	// modalPanel gives every dialog the same width and a fixed top below the
+	// title bar, growing downward as the window gets taller.
+	modalPanel = s.Of(
+		s.Width(560), s.Height(s.Percent(100)), s.MaxHeight(s.Percent(100)), s.MinHeight(0),
+		s.Margin(28, 0, 0, 0), s.Padding(24),
+	)
 )
 
 // Theme colors: warm paper background with a slate accent.
@@ -390,19 +396,21 @@ func (a *app) updatePromptDialog() {
 		}
 	})
 	ui.DialogFor(a.updatePrompt, func(st *updatePromptState, panel ui.Element) {
-		panel.Style(s.Width(400), s.MaxHeight(s.Percent(100)), s.MinHeight(0), s.Margin(28, 0, 0, 0), s.Padding(24))
+		panel.Style(modalPanel)
 		if st.errText != "" {
 			ui.Text("Update failed").Style(s.FontSize(18), s.FontWeight(s.Bold))
 			ui.Text("File View could not install the update. Please try again.").Style(s.TextColor(s.Palette.Text))
 			ui.Text(st.errText).Style(muted)
-			ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Margin(8, 0, 0, 0), s.NoShrink(true)).Children(func() {
+			ui.Box().Style(s.Grow(1))
+			ui.Row().Style(s.Gap(8), s.Justify(s.End), s.NoShrink(true)).Children(func() {
 				ui.PrimaryButton("Close").OnClick(func() { a.closeUpdatePrompt() })
 			})
 			return
 		}
 		ui.Text("Update ready").Style(s.FontSize(18), s.FontWeight(s.Bold))
 		ui.Text(fmt.Sprintf("File View %s has been downloaded and installed. Restart now to use it.", st.version)).Style(s.TextColor(s.Palette.Text))
-		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Margin(8, 0, 0, 0), s.NoShrink(true)).Children(func() {
+		ui.Box().Style(s.Grow(1))
+		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.NoShrink(true)).Children(func() {
 			ui.Button("").Label("Later").Style(ghostBtn).OnClick(func() { a.closeUpdatePrompt() }).Children(func() {
 				ui.Icon(icX)
 				ui.Text("Later").Style(s.NoWrap(true))

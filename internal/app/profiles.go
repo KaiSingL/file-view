@@ -161,7 +161,7 @@ func (a *app) duplicateProfile(p profile.Profile) {
 
 func (a *app) profileEditor() {
 	ui.DialogFor(a.editing, func(p *profile.Profile, panel ui.Element) {
-		panel.Style(s.Width(560), s.MaxHeight(s.Percent(100)), s.MinHeight(0), s.Margin(28, 0, 0, 0), s.Padding(24))
+		panel.Style(modalPanel)
 		name := ui.NewSignal(p.Name)
 		rules := ui.NewSignalFunc(p.Rules, func(a, b []profile.Rule) bool { return false })
 		ui.Text("Profile").Style(s.FontSize(18), s.FontWeight(s.Bold))
@@ -186,7 +186,7 @@ func (a *app) profileEditor() {
 			})
 		}).RowStyle(s.Direction(s.Horizontal)).Reorder(func(rows []int, to int) {
 			rules.Set(ui.MoveItems(rules.Peek(), rows, to))
-		}).Label("Rules").Style(s.Grow(1), s.Shrink(1), s.MinHeight(40), s.MaxHeight(260))
+		}).Label("Rules").Style(s.Grow(1), s.Shrink(1), s.MinHeight(40))
 		ui.Button("").Label("Add Rule").Style(s.NoShrink(true)).OnClick(func() {
 			rules.Update(func(rs []profile.Rule) []profile.Rule {
 				return append(slices.Clone(rs), profile.Rule{})
@@ -266,7 +266,7 @@ type applyState struct {
 
 func (a *app) applyDialog() {
 	ui.DialogFor(a.applying, func(st *applyState, panel ui.Element) {
-		panel.Style(s.Width(480), s.MaxHeight(s.Percent(100)), s.MinHeight(0), s.Margin(28, 0, 0, 0), s.Padding(24))
+		panel.Style(modalPanel)
 		ui.Text("Apply Profile").Style(s.FontSize(18), s.FontWeight(s.Bold))
 		ui.Text(func() string { return "to " + a.folder.Get() }).Style(muted)
 		ui.Text("Profile").Style(s.FontWeight(s.Bold))
@@ -313,7 +313,7 @@ func (a *app) applyDialog() {
 func (a *app) previewPanel(result *ui.Signal[*profile.Result]) {
 	ui.ScrollView().Style(s.Of(
 		s.Width(s.Fill),
-		s.MaxHeight(340),
+		s.Grow(1),
 		s.MinHeight(80),
 		s.Shrink(1),
 		s.Margin(0, 0, 12, 0),
