@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -14,6 +15,7 @@ import (
 
 	"fileview/internal/model"
 	"fileview/internal/profile"
+	"fileview/internal/update"
 )
 
 func main() {
@@ -96,6 +98,14 @@ type app struct {
 	editingOrigin string
 	// applying is the apply dialog's state, nil when closed.
 	applying *ui.Signal[*applyState]
+	// updateRelease is the newer GitHub release found at launch, nil for none.
+	updateRelease *ui.Signal[*update.Release]
+	// updateOnce makes the launch check run at most once.
+	updateOnce sync.Once
+	// checkUpdate, openExternal and openPath are replaceable in tests.
+	checkUpdate  func(context.Context, string) (*update.Release, error)
+	openExternal func(string) error
+	openPath     func(string) error
 	// watch cancels the folder watcher.
 	watch context.CancelFunc
 	// uiCtx is the window's ui context, captured when the view first runs;
@@ -144,6 +154,47 @@ func newApp() *app {
 		screen:        ui.NewSignal("home"),
 		editing:       ui.NewSignal[*profile.Profile](nil),
 		applying:      ui.NewSignal[*applyState](nil),
+		updateRelease: ui.NewSignal[*update.Release](nil),
+		checkUpdate:   defaultUpdateCheck,
+		openExternal:  mygo.Shell.OpenExternal,
+		openPath:      mygo.Shell.OpenPath,
+	}
+}
+
+// defaultUpdateCheck asks GitHub for the latest release of this app.
+func defaultUpdateCheck(ctx context.Context, current string) (*update.Release, error) {
+	return update.NewClient().Latest(ctx, update.RepoOwner, update.RepoName, current)
+}
+
+// startUpdateCheck checks GitHub once per launch. Failures are silent; the
+// update button only appears when a newer stable release exists.
+func (a *app) startUpdateCheck() {
+	a.updateOnce.Do(func() {
+		current := mygo.App.Version()
+		if current == "" || a.checkUpdate == nil || a.uiCtx == nil {
+			return
+		}
+		check, c := a.checkUpdate, a.uiCtx
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			rel, err := check(ctx, current)
+			if err != nil || rel == nil {
+				return
+			}
+			c.After(0, func() { a.updateRelease.Set(rel) })
+		}()
+	})
+}
+
+// openUpdateRelease opens the newer release's GitHub page.
+func (a *app) openUpdateRelease() {
+	rel := a.updateRelease.Peek()
+	if rel == nil || a.openExternal == nil {
+		return
+	}
+	if err := a.openExternal(rel.URL); err != nil {
+		log.Printf("open update: %v", err)
 	}
 }
 
@@ -152,6 +203,12 @@ var (
 	titleStyle = s.Of(s.FontSize(20), s.FontWeight(s.Bold))
 	muted      = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 	toolbarBtn = s.Of(s.MinWidth(30), s.NoShrink(true))
+	updateBtn  = s.Of(
+		s.Width(30), s.Height(30), s.MinWidth(30), s.Padding(0), s.Radius(8), s.NoShrink(true),
+		s.BorderWidth(0), s.Align(s.Center), s.Justify(s.Center),
+		s.Background(s.Hex("#ede9fe")), s.Hover(s.Background(s.Hex("#ddd6fe"))),
+		s.TextColor(s.Hex("#5b21b6")),
+	)
 )
 
 // Theme colors: warm paper background with a slate accent.
@@ -180,6 +237,7 @@ func themed(dark bool) *ui.Theme {
 // system window controls, and the screen switch below it.
 func (a *app) view() {
 	a.uiCtx = ui.Current()
+	a.startUpdateCheck()
 	c := a.uiCtx
 	c.SetThemes(themed(false), themed(true))
 	ui.Shortcut(ui.Cmd, ui.KeyBackspace, func() { a.goHome() })
@@ -206,8 +264,16 @@ func (a *app) view() {
 					return "File View"
 				}
 			}).Style(titleStyle)
-			// Pushes the profiles button to the right end of the bar.
+			// Pushes the update and profiles buttons to the right end of the bar.
 			ui.Box().Style(s.Grow(1))
+			ui.Show(func() bool { return a.updateRelease.Get() != nil }, func() {
+				rel := a.updateRelease.Peek()
+				ui.Button("").Label("Update available").Tooltip("Update available: " + rel.Tag).Style(updateBtn).OnClick(func() {
+					a.openUpdateRelease()
+				}).Children(func() {
+					ui.Icon(icUpdate).Style(s.Width(18), s.Height(18))
+				})
+			}, nil)
 			ui.Show(func() bool { return a.screen.Get() != "profiles" }, func() {
 				iconBtnPlain(icCards, "Manage Profiles", func() { a.showScreen("profiles") })
 			}, nil)

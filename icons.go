@@ -7,9 +7,10 @@ import (
 )
 
 // Icon SVGs from Kubai Icons (https://icons.kubai.design), MIT licensed,
-// line style in currentColor so they follow the text and theme colors.
+// and Lucide (https://lucide.dev), ISC licensed, with currentColor strokes
+// so they follow the text and theme colors.
 //
-//go:embed assets/kubai/*.svg
+//go:embed assets/kubai/*.svg assets/icons/*.svg
 var iconFS embed.FS
 
 var (
@@ -24,10 +25,15 @@ var (
 	icTrash      = mustIcon("trash.svg")
 	icFolder     = mustIcon("folder.svg")
 	icFolderOpen = mustIcon("folder-open.svg")
+	icUpdate     = mustIconAt("assets/icons/arrow-up.svg")
 )
 
 func mustIcon(name string) *ui.SVG {
-	b, err := iconFS.ReadFile("assets/kubai/" + name)
+	return mustIconAt("assets/kubai/" + name)
+}
+
+func mustIconAt(path string) *ui.SVG {
+	b, err := iconFS.ReadFile(path)
 	if err != nil {
 		panic(err)
 	}

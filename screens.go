@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -192,8 +193,11 @@ var (
 	fileRow   = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.Padding(0, 8, 0, 28), s.Width(s.Fill), s.Height(entryRowHeight))
 )
 
+var isMacOS = runtime.GOOS == "darwin"
+
 func (a *app) folderScreen() {
 	ui.Shortcut(ui.Cmd, ui.KeyN, func() { a.addHeader() })
+	ui.Shortcut(ui.Cmd, ui.KeyO, func() { a.openSelectedFromKeyboard() })
 	ui.Shortcut(0, ui.KeyF2, func() { a.editSelectedHeader() })
 	ui.Column().Style(s.Grow(1), s.Padding(16, 20)).OnPointer(func(ev ui.PointerEvent) {
 		if ev.Kind == ui.PointerPress && ev.Button == 0 {
@@ -244,7 +248,7 @@ func (a *app) entriesList() {
 				a.startHeaderEdit(e.ID)
 				return
 			}
-			mygo.Shell.OpenPath(filepath.Join(a.folder.Get(), e.File))
+			a.openFile(e)
 		}).Reorder(func(rows []int, to int) {
 		entries := a.entries.Peek()
 		if to > len(entries) {
@@ -260,10 +264,13 @@ func (a *app) entriesList() {
 		}
 	})
 	list.OnKey(func(k ui.KeyEvent) bool {
-		if a.editingHeader.Peek() != 0 || k.Mods != ui.Alt {
+		if a.editingHeader.Peek() != 0 {
 			return false
 		}
-		if k.Key != ui.KeyUp && k.Key != ui.KeyDown {
+		if k.Mods == 0 && k.Key == ui.KeyEnter {
+			return a.handleEnter()
+		}
+		if k.Mods != ui.Alt || (k.Key != ui.KeyUp && k.Key != ui.KeyDown) {
 			return false
 		}
 		if a.selected.PeekLen() == 0 {
@@ -271,6 +278,43 @@ func (a *app) entriesList() {
 		}
 		return a.moveSelected(k.Key == ui.KeyDown)
 	})
+}
+
+// openFile opens a file entry with the system default app.
+func (a *app) openFile(e model.Entry) {
+	if e.IsHeader || a.openPath == nil {
+		return
+	}
+	if err := a.openPath(filepath.Join(a.folder.Get(), e.File)); err != nil {
+		log.Printf("open %s: %v", e.File, err)
+	}
+}
+
+// openSelectedFromKeyboard opens the chosen file, as Ctrl/Cmd+O does. A
+// selected section or a multi-selection does nothing.
+func (a *app) openSelectedFromKeyboard() bool {
+	if a.selected.PeekLen() == 0 {
+		return false
+	}
+	if a.selected.PeekLen() == 1 {
+		if e := a.entryByID(a.selected.PeekKeys()[0]); e != nil && !e.IsHeader {
+			a.openFile(*e)
+		}
+	}
+	return true
+}
+
+// handleEnter follows each platform's file-manager habit: Enter opens on
+// Windows and Linux, while on macOS it edits a selected section title.
+func (a *app) handleEnter() bool {
+	if isMacOS {
+		if a.selected.PeekLen() == 0 {
+			return false
+		}
+		a.editSelectedHeader()
+		return true
+	}
+	return a.openSelectedFromKeyboard()
 }
 
 // moveSelected moves all chosen rows one place down or up, keeping their
