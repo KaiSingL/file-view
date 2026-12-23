@@ -1,19 +1,17 @@
 package app
 
 import (
-	"context"
 	"fmt"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
 	"fileview/internal/profile"
-	"fileview/internal/update"
 )
 
 func TestProfileEditorFitsShortWindow(t *testing.T) {
 	a := newApp()
-	a.checkUpdate = func(context.Context, string) (*update.Release, error) { return nil, nil }
+	a.updatesEnabled = func() bool { return false }
 	p := &profile.Profile{Name: "Test"}
 	for i := range 12 {
 		p.Rules = append(p.Rules, profile.Rule{

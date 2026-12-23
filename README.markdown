@@ -15,7 +15,7 @@ File View is a portable file organizer built with [MyGo](https://mygo.run) (Go, 
 - **Apply Profile…**: preview the result (sections / grouped / ungrouped counts) and write `file_groups.yaml`. Files in the current folder follow the profile rules; each subfolder becomes its own section.
 - Manage profiles in-app: create, edit (reorder rules, add, delete), duplicate, delete. Profiles are seeded from the legacy RTPCS and VRMS scripts on first run.
 - Follows the system light/dark theme automatically.
-- Checks GitHub Releases once at launch and shows a pale-purple update button when a newer version is available; clicking opens the release page.
+- Checks for signed updates once at launch. Clicking the pale-purple update button downloads and installs the new version, then asks whether to restart now or later.
 - Icons from [Kubai Icons](https://icons.kubai.design) (MIT) and [Lucide](https://lucide.dev) (ISC), embedded as SVG and drawn by MyGo — they follow the text color and theme automatically.
 
 ## Where data lives (portable)
@@ -33,6 +33,8 @@ go tool mygo build    # package: build/windows-amd64/File View.exe
 go test ./...         # model + profile engine tests
 ```
 
+Release builds with updates need the private signing key outside the repository in `MYGO_UPDATER_PRIVATE_KEY`. The matching public key is in `mygo.json`; keep the private key backed up, as installed apps only accept updates signed with it.
+
 ## Layout
 
 ```
@@ -42,7 +44,6 @@ internal/app/assets/           embedded SVG icons
 internal/model/                file_groups.yaml read/write (format-compatible)
 internal/profile/              rules, matcher, store, apply engine
 internal/profile/scripts/      legacy PowerShell profile scripts
-internal/update/               GitHub release check
 assets/                        app and folder icon assets
 resources/icon.png             app icon
 ```
