@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"flag"
-	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -100,18 +99,14 @@ type app struct {
 	applying *ui.Signal[*applyState]
 	// availableUpdate is the signed MyGo update found at launch, nil for none.
 	availableUpdate *ui.Signal[*mygo.Update]
-	// updatePhase is updateIdle, updateDownloading, updateReady or updateFailed.
+	// updatePhase is updateIdle, updateDownloading or updateReady.
 	updatePhase *ui.Signal[int]
-	// updateProgress is the download percentage, 0 to 100.
-	updateProgress *ui.Signal[int]
-	// updatePrompt shows the restart or failure dialog when non-nil.
-	updatePrompt *ui.Signal[*updatePromptState]
 	// updateOnce makes the launch check run at most once.
 	updateOnce sync.Once
 	// These hooks are replaceable in tests.
 	updatesEnabled func() bool
 	checkUpdate    func(context.Context) (*mygo.Update, error)
-	installUpdate  func(context.Context, *mygo.Update, func(int64, int64)) error
+	installUpdate  func(context.Context, *mygo.Update) error
 	relaunch       func()
 	openPath       func(string) error
 	// watch cancels the folder watcher.
@@ -151,13 +146,7 @@ const (
 	updateIdle = iota
 	updateDownloading
 	updateReady
-	updateFailed
 )
-
-type updatePromptState struct {
-	version string
-	errText string
-}
 
 func newApp() *app {
 	store, err := profile.Load(profile.DefaultPath())
@@ -176,20 +165,19 @@ func newApp() *app {
 		applying:        ui.NewSignal[*applyState](nil),
 		availableUpdate: ui.NewSignal[*mygo.Update](nil),
 		updatePhase:     ui.NewSignal(updateIdle),
-		updateProgress:  ui.NewSignal(0),
-		updatePrompt:    ui.NewSignal[*updatePromptState](nil),
 		updatesEnabled:  mygo.Updater.Enabled,
 		checkUpdate:     mygo.Updater.Check,
-		installUpdate: func(ctx context.Context, up *mygo.Update, progress func(int64, int64)) error {
-			return up.Install(ctx, progress)
+		installUpdate: func(ctx context.Context, up *mygo.Update) error {
+			return up.Install(ctx, nil)
 		},
 		relaunch: func() { mygo.App.Relaunch() },
 		openPath: mygo.Shell.OpenPath,
 	}
 }
 
-// startUpdateCheck asks MyGo's signed updater once per launch. Failures are
-// silent; the update button only appears when a newer release exists.
+// startUpdateCheck asks MyGo's signed updater once per launch. A newer
+// version is downloaded and staged automatically; the update button appears
+// once it is ready to restart into.
 func (a *app) startUpdateCheck() {
 	a.updateOnce.Do(func() {
 		if a.updatesEnabled == nil || !a.updatesEnabled() || a.checkUpdate == nil || a.uiCtx == nil {
@@ -205,90 +193,42 @@ func (a *app) startUpdateCheck() {
 			}
 			c.After(0, func() {
 				a.availableUpdate.Set(up)
-				a.updateProgress.Set(0)
-				a.updatePhase.Set(updateIdle)
+				a.startUpdateInstall(up)
 			})
 		}()
 	})
 }
 
-// downloadUpdate starts installing the available update in the background.
-// MyGo verifies its signature and stages it on disk; the running app stays
-// untouched until the user chooses to restart.
-func (a *app) downloadUpdate() {
-	up := a.availableUpdate.Peek()
+// startUpdateInstall downloads and stages the update in the background.
+// Failures are silent and leave the app as it was; the next launch checks
+// again.
+func (a *app) startUpdateInstall(up *mygo.Update) {
 	if up == nil || a.updatePhase.Peek() != updateIdle || a.installUpdate == nil || a.uiCtx == nil {
 		return
 	}
 	a.updatePhase.Set(updateDownloading)
-	a.updateProgress.Set(0)
 	install, c := a.installUpdate, a.uiCtx
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		lastPercent := -1
-		err := install(ctx, up, func(done, total int64) {
-			if total <= 0 {
-				return
-			}
-			pct := int(done * 100 / total)
-			if pct > 100 {
-				pct = 100
-			}
-			if pct == lastPercent {
-				return
-			}
-			lastPercent = pct
-			c.After(0, func() {
-				if a.updatePhase.Peek() == updateDownloading {
-					a.updateProgress.Set(pct)
-				}
-			})
-		})
+		err := install(ctx, up)
 		c.After(0, func() {
 			if err != nil {
-				a.updatePhase.Set(updateFailed)
-				a.updatePrompt.Set(&updatePromptState{errText: err.Error()})
+				a.availableUpdate.Set(nil)
+				a.updatePhase.Set(updateIdle)
 				return
 			}
-			a.updateProgress.Set(100)
 			a.updatePhase.Set(updateReady)
-			a.updatePrompt.Set(&updatePromptState{version: up.Version})
 		})
 	}()
 }
 
-// closeUpdatePrompt dismisses the update dialog. A ready update stays on
-// disk for the next launch; a failed one resets so the user can retry.
-func (a *app) closeUpdatePrompt() {
-	a.updatePrompt.Set(nil)
-}
-
-// updatePromptDismissed runs when the prompt closes, whether by a button or
-// Escape/outside click.
-func (a *app) updatePromptDismissed(st *updatePromptState) {
-	if st == nil {
-		return
+// restartForUpdate relaunches into the staged version. The running app is
+// already replaced on disk; even without restarting, the next launch uses it.
+func (a *app) restartForUpdate() {
+	if a.updatePhase.Peek() == updateReady && a.relaunch != nil {
+		a.relaunch()
 	}
-	if st.errText == "" {
-		a.availableUpdate.Set(nil)
-		a.updateProgress.Set(0)
-	}
-	a.updatePhase.Set(updateIdle)
-}
-
-// updateTooltip describes the update button's current state.
-func (a *app) updateTooltip() string {
-	switch a.updatePhase.Get() {
-	case updateDownloading:
-		return fmt.Sprintf("Downloading update… %d%%", a.updateProgress.Get())
-	case updateReady:
-		return "Update ready to restart"
-	}
-	if up := a.availableUpdate.Get(); up != nil {
-		return "Update available: " + up.Version
-	}
-	return "Update available"
 }
 
 var (
@@ -365,25 +305,14 @@ func (a *app) view() {
 			}).Style(titleStyle)
 			// Pushes the update and profiles buttons to the right end of the bar.
 			ui.Box().Style(s.Grow(1))
-			ui.Show(func() bool { return a.availableUpdate.Get() != nil }, func() {
-				ui.Button("").Label(func() string {
-					if a.updatePhase.Get() == updateDownloading {
-						return fmt.Sprintf("Downloading update %d%%", a.updateProgress.Get())
+			ui.Show(func() bool { return a.updatePhase.Get() == updateReady }, func() {
+				ui.Button("").Label("Restart to update").Tooltip(func() string {
+					if up := a.availableUpdate.Get(); up != nil {
+						return "Restart to update to " + up.Version
 					}
-					return "Update available"
-				}).Tooltip(a.updateTooltip).Style(updateBtn, s.Dynamic(func() s.Attr {
-					if a.updatePhase.Get() == updateDownloading {
-						return s.Of(s.Width(52), s.Padding(0, 8))
-					}
-					return s.Of(s.Width(30), s.Padding(0))
-				})).Disabled(func() bool { return a.updatePhase.Get() != updateIdle }).
-					OnClick(func() { a.downloadUpdate() }).Children(func() {
-					ui.Show(func() bool { return a.updatePhase.Get() == updateDownloading }, func() {
-						ui.Text(func() string { return fmt.Sprintf("%d%%", a.updateProgress.Get()) }).
-							Style(s.FontSize(12), s.FontWeight(s.Bold), s.NoWrap(true))
-					}, func() {
-						ui.Icon(icUpdate).Style(s.Width(18), s.Height(18))
-					})
+					return "Restart to update"
+				}).Style(updateBtn).OnClick(func() { a.restartForUpdate() }).Children(func() {
+					ui.Icon(icUpdate).Style(s.Width(18), s.Height(18))
 				})
 			}, nil)
 			ui.Show(func() bool { return a.screen.Get() != "profiles" }, func() {
@@ -397,47 +326,6 @@ func (a *app) view() {
 		// Overlays.
 		a.profileEditor()
 		a.applyDialog()
-		a.updatePromptDialog()
-	})
-}
-
-// updatePromptDialog asks to restart after an update is installed, or
-// reports an install failure.
-func (a *app) updatePromptDialog() {
-	ui.Watch(a.updatePrompt.Get, func(cur, prev *updatePromptState) {
-		if cur == nil && prev != nil {
-			a.updatePromptDismissed(prev)
-		}
-	})
-	ui.DialogFor(a.updatePrompt, func(st *updatePromptState, panel ui.Element) {
-		panel.Style(modalPanel)
-		if st.errText != "" {
-			ui.Text("Update failed").Style(s.FontSize(18), s.FontWeight(s.Bold))
-			ui.Text("File View could not install the update. Please try again.").Style(s.TextColor(s.Palette.Text))
-			ui.Text(st.errText).Style(muted)
-			ui.Box().Style(s.Grow(1))
-			ui.Row().Style(s.Gap(8), s.Justify(s.End), s.NoShrink(true)).Children(func() {
-				ui.PrimaryButton("Close").OnClick(func() { a.closeUpdatePrompt() })
-			})
-			return
-		}
-		ui.Text("Update ready").Style(s.FontSize(18), s.FontWeight(s.Bold))
-		ui.Text(fmt.Sprintf("File View %s has been downloaded and installed. Restart now to use it.", st.version)).Style(s.TextColor(s.Palette.Text))
-		ui.Box().Style(s.Grow(1))
-		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.NoShrink(true)).Children(func() {
-			ui.Button("").Label("Later").Style(ghostBtn).OnClick(func() { a.closeUpdatePrompt() }).Children(func() {
-				ui.Icon(icX)
-				ui.Text("Later").Style(s.NoWrap(true))
-			})
-			ui.PrimaryButton("").Label("Restart Now").OnClick(func() {
-				if a.relaunch != nil {
-					a.relaunch()
-				}
-			}).Children(func() {
-				ui.Icon(icUpdate)
-				ui.Text("Restart Now").Style(s.NoWrap(true))
-			})
-		})
 	})
 }
 
