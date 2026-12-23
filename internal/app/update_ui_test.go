@@ -82,6 +82,9 @@ func TestUpdateDownloadPromptsAndClearsOnLater(t *testing.T) {
 	if a.updatePhase.Peek() != updateDownloading || a.updateProgress.Peek() != 25 {
 		t.Fatalf("during download: phase %d progress %d", a.updatePhase.Peek(), a.updateProgress.Peek())
 	}
+	if !tt.HasExactText("25%") {
+		t.Fatalf("download progress is not shown on the button: %v", tt.Texts())
+	}
 	close(release)
 	for range 20 {
 		if a.updatePrompt.Peek() != nil {

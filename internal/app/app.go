@@ -366,10 +366,24 @@ func (a *app) view() {
 			// Pushes the update and profiles buttons to the right end of the bar.
 			ui.Box().Style(s.Grow(1))
 			ui.Show(func() bool { return a.availableUpdate.Get() != nil }, func() {
-				ui.Button("").Label("Update available").Tooltip(a.updateTooltip).Style(updateBtn).
-					Disabled(func() bool { return a.updatePhase.Get() != updateIdle }).
+				ui.Button("").Label(func() string {
+					if a.updatePhase.Get() == updateDownloading {
+						return fmt.Sprintf("Downloading update %d%%", a.updateProgress.Get())
+					}
+					return "Update available"
+				}).Tooltip(a.updateTooltip).Style(updateBtn, s.Dynamic(func() s.Attr {
+					if a.updatePhase.Get() == updateDownloading {
+						return s.Of(s.Width(52), s.Padding(0, 8))
+					}
+					return s.Of(s.Width(30), s.Padding(0))
+				})).Disabled(func() bool { return a.updatePhase.Get() != updateIdle }).
 					OnClick(func() { a.downloadUpdate() }).Children(func() {
-					ui.Icon(icUpdate).Style(s.Width(18), s.Height(18))
+					ui.Show(func() bool { return a.updatePhase.Get() == updateDownloading }, func() {
+						ui.Text(func() string { return fmt.Sprintf("%d%%", a.updateProgress.Get()) }).
+							Style(s.FontSize(12), s.FontWeight(s.Bold), s.NoWrap(true))
+					}, func() {
+						ui.Icon(icUpdate).Style(s.Width(18), s.Height(18))
+					})
 				})
 			}, nil)
 			ui.Show(func() bool { return a.screen.Get() != "profiles" }, func() {
